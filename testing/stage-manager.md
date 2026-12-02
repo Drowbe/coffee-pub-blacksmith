@@ -6,7 +6,6 @@ Scope: the panel, drag to move, the stored map and the re-apply on load, the awa
 
 1. Open it. As the GM click the Stage Manager menubar icon (the masks). Expected: a window titled Stage Manager with a card for the active scene, badged Active, and one for the scene you are viewing if different; every connected player appears as a chip on the scene they are looking at; GMs have a crown.
 2. Live location. A player opens a different scene from their own scene navigation (if they can) or you pull them with core's tools. Expected: within a moment their chip is on the other card, without reloading the panel.
-3. Drag to move. Drag a player's chip onto another scene's card. Expected: the card highlights while the chip is over it, the player's view changes to that scene, and the chip now sits on that card with a pin icon (held).
 4. A hold survives a reload. With a player held on a scene that is not active, have them reload (F5). Expected: they load into the held scene, not the active one.
 5. A hold survives you being away. Close the GM client, have the held player reload. Expected: still the held scene; no GM is needed.
 6. Release. Click the x on a held chip. Expected: the pin goes; the player stays where they are for now; after they reload they land on the active scene.

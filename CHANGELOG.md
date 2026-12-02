@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [14.7.1]
+
+### Fixed
+
+- **A player's portrait on the Stage Manager could be dragged as a picture instead of as the player** (`scripts/window-stage.js`). The portrait is an `<img>`, which the browser treats as a drag source of its own; a drag that began on it could hand the card the image's file URL, which no card accepts, so a player with a portrait would not move between scenes. The portrait is now `draggable="false"`, so the chip is the drag source, the same fix the compendium search icon has. The window's delayed refresh also re-checks that a chip is not being held when it fires: one scheduled just before the pick-up rebuilt the chip under the pointer and cancelled the drag. **Verified live:** dragging a player's chip with a portrait onto another scene's card moves them.
+
 ## [14.7.0]
 
 ### Added

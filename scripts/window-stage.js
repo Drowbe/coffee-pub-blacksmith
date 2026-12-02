@@ -111,7 +111,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                 const draggable = !p.isGM || p.isSelf;
                 const mark = p.isGM ? 'fa-crown' : 'fa-user';
                 const face = p.portrait
-                    ? `<img class="blacksmith-stage-portrait" src="${esc(p.portrait)}" alt="">`
+                    ? `<img class="blacksmith-stage-portrait" src="${esc(p.portrait)}" alt="" draggable="false">`
                     : `<i class="fa-solid ${mark}"></i>`;
                 const held = p.assigned ? '<i class="fa-solid fa-thumbtack blacksmith-stage-held"></i>' : '';
                 const release = p.assigned
@@ -213,7 +213,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
             const badges = stage.isActive ? '<span class="blacksmith-badge blacksmith-badge-accent">Active</span>' : '';
             const chips = stage.people.map((p) => {
                 const face = p.portrait
-                    ? `<img class="blacksmith-stage-portrait" src="${esc(p.portrait)}" alt="">`
+                    ? `<img class="blacksmith-stage-portrait" src="${esc(p.portrait)}" alt="" draggable="false">`
                     : '<i class="fa-solid fa-user"></i>';
                 const status = p.away ? `<span class="blacksmith-stage-status is-set"><i class="fa-solid fa-user-clock"></i></span>` : '';
                 const tip = [p.name, p.away ? `Away${p.away.message ? `: ${p.away.message}` : ''}.` : ''].filter(Boolean).join(' ');
@@ -286,7 +286,12 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
             // A redraw mid-drag would drop the chip the GM is holding; the drop re-renders anyway.
             if (this._dragging || this._reordering || !this.rendered) return;
             clearTimeout(this._refreshTimer);
-            this._refreshTimer = setTimeout(() => this.render(), 120);
+            // Checked again when the timer fires: one scheduled before the chip was picked up would otherwise
+            // rebuild it under the pointer, which cancels the drag.
+            this._refreshTimer = setTimeout(() => {
+                if (this._dragging || this._reordering || !this.rendered) return;
+                this.render();
+            }, 120);
         };
         for (const name of [
             'renderSceneNavigation', 'userConnected', 'updateScene', 'createScene', 'deleteScene',
