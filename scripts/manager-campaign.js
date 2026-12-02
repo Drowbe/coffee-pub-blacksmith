@@ -1,6 +1,7 @@
 import { MODULE } from './const.js';
 import { GeographyManager } from './manager-geography.js';
 import { getSettingSafely } from './api-core.js';
+import { actor as primaryPartyActor } from './api-party.js';
 
 /**
  * Embedded class Items are the canonical source of a character's classes/levels in modern
@@ -119,10 +120,22 @@ export class CampaignManager {
         return GeographyManager.getSceneContext(scene);
     }
 
+    /**
+     * The party, as campaign context.
+     *
+     * When the world has a dnd5e primary party (a group actor), it is the source: its name, and its player
+     * characters as the members, in the group's order. Otherwise the Party settings are: Party Name and the Party
+     * Member dropdowns. Never a mix of the two, so the name and the members always describe the same party.
+     * Player characters and not every creature, because the settings roster was always the player-character
+     * slots; a familiar travelling with the group is not a member here. `api.party.resting()` is the roster that
+     * includes it.
+     */
     static getParty() {
-        const configuredSize = getSettingSafely(MODULE.ID, 'defaultPartySize', 0) ?? 0;
-        const members = getSelectedPartyActorIds()
-            .map(id => game.actors.get(id))
+        const group = primaryPartyActor();
+        const actors = group
+            ? [...(group.system?.playerCharacters ?? [])]
+            : getSelectedPartyActorIds().map(id => game.actors.get(id));
+        const members = actors
             .filter(Boolean)
             .map(actor => {
                 const level = getActorLevel(actor);
@@ -145,10 +158,13 @@ export class CampaignManager {
             : null;
 
         return {
-            name: getSettingSafely(MODULE.ID, 'defaultPartyName', 'Adventurers') || 'Adventurers',
-            configuredSize,
+            name: group?.name || getSettingSafely(MODULE.ID, 'defaultPartyName', 'Adventurers') || 'Adventurers',
+            // A group actor has no slots: its size is its membership.
+            configuredSize: group ? members.length : (getSettingSafely(MODULE.ID, 'defaultPartySize', 0) ?? 0),
             memberCount: members.length,
             members,
+            source: group ? 'partyActor' : 'settings',
+            actor: group ? { id: group.id, uuid: group.uuid, name: group.name, img: group.img } : null,
             summary: {
                 averageLevel,
                 levels,

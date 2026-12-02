@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [14.8.0]
+
+### Changed
+
+- **The party in campaign context is the dnd5e Primary Party when the world has one** (`scripts/manager-campaign.js`, `lang/en.json`). `api.campaign.getParty()` read only the Party settings (Party Name and the Party Member dropdowns), so a world that had set up a group actor kept two party rosters that could disagree. When a primary party is set, its name and its player characters are now the party, in the group's order, and the settings are ignored; without one, nothing changes. Never a mix, so the name and members always describe the same party. Prompt context (`partyName`, `partySize`, `partyMakeup`, `partyClasses`, `partyLevel`) follows. `getParty()` gains `source` (`'partyActor'` or `'settings'`) and `actor`, the group actor as `{ id, uuid, name, img }` or `null`, for a module that needs to reach the party itself (Squire's Send to the party). The Party heading and Party Name hints say the settings are ignored when a primary party exists. Contract in `api/api-campaign.md`. **Verified:** `node --check`, `check-imports`, `check-docs-structure` and `check-settings-headings` pass; nothing has run in Foundry.
+
 ## [14.7.1]
 
 ### Fixed

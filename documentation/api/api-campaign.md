@@ -80,6 +80,8 @@ Returns the full normalized campaign object:
         classes: string[]
       }
     ],
+    source: 'partyActor' | 'settings',
+    actor: { id: string, uuid: string, name: string, img: string } | null,
     summary: {
       averageLevel: number | null,
       levels: number[],
@@ -169,6 +171,14 @@ These fields are intended as campaign context. They should not be assumed to mat
 
 #### `party`
 
+**Where the party comes from.** When the world has a dnd5e **Primary Party** (a group actor, `game.actors.party`), it
+is the whole source: `name` is the group's name and `members` are its player characters, in the group's order, and
+the Party settings below are ignored. Otherwise the Party settings are the source. The two are never mixed, so the
+name and the members always describe the same party. `source` says which applied.
+
+Members are the group's **player characters**, not every creature in it: a familiar travelling with the group is
+not listed. For the roster that includes it, use `api.party.resting()` ([api-party.md](api-party.md)).
+
 - `name`
   - Source setting: `Campaign Settings > Party > Party Name`
   - The configured party name used as campaign context.
@@ -183,6 +193,13 @@ These fields are intended as campaign context. They should not be assumed to mat
   - This should reflect how many player-character slots you want Blacksmith to track, not how many NPC companions happen to be present this week.
 - `memberCount`
   - The number of valid actor selections currently configured.
+  - With a primary party, `configuredSize` and `memberCount` are both the number of its player characters: a group
+    actor has no slots.
+- `source`
+  - `'partyActor'` when the dnd5e primary party supplied the name and members, `'settings'` when the Party settings did.
+- `actor`
+  - The primary party's group actor as a plain descriptor (`id`, `uuid`, `name`, `img`), or `null` when the world has
+    none. Resolve it with `fromUuid` or `game.actors.get`. `api.party.actor()` returns the live Actor.
   - Consumers should use this for actual resolved membership.
 - `members`
   - Source setting: `Campaign Settings > Party > Party Member 1..N`
@@ -412,7 +429,7 @@ This object has no `narrativeCardImage` key; the narrative character image field
 ## Notes
 
 - The API is read-only.
-- Party members come from the configured party-member actor dropdowns in Blacksmith settings.
+- Party name and members come from the dnd5e primary party when the world has one, else from the Party settings. See `party` above.
 - Rulebooks are built from selected rulebook compendiums plus the freeform `Custom Rulebooks` setting.
 - Modules should prefer this API over direct `game.settings.get('coffee-pub-blacksmith', ...)` reads for campaign and party context.
 - `partyLevel` and `partyMakeup` still include a legacy fallback path for existing worlds while the new party-member settings are adopted.
