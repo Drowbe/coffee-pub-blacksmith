@@ -1244,7 +1244,7 @@ check(
 );
 check(
     'Begin Rest is the primary button.',
-    /class="blacksmith-window-btn-primary"[^>]*data-action="rest-begin"/.test(windowSrc),
+    /class="blacksmith-window-btn-primary[ "][^>]*data-action="rest-begin"/.test(windowSrc),
     `The shared button vocabulary, which dialogs use too -- not the standard window's frame.`
 );
 
@@ -1321,9 +1321,9 @@ const sectionOrder = [...windowSrc.matchAll(/<div class="blacksmith-tool-section
 
 check(
     'The sections are stacked in the order the author chose.',
-    JSON.stringify(sectionOrder) === JSON.stringify(['rest', 'rest', 'new-day', 'provisions', 'hitpoints', 'shortrest']),
+    JSON.stringify(sectionOrder) === JSON.stringify(['rest', 'rest', 'new-day', 'provisions', 'hitpoints', 'shortrest', 'utilities']),
     `Got ${JSON.stringify(sectionOrder)}. Expected the rest toggle, the roster, New Day, Provisions, then ` +
-    `the Hit Points / Hit Dice pair. (The first two are both unmodified groups.)`
+    `the Hit Points / Hit Dice pair, then the Utilities tab's section. (The first two are both unmodified groups.)`
 );
 
 check(

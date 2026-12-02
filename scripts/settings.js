@@ -3942,6 +3942,17 @@ export const registerSettings = () => {
 		group: WORKFLOW_GROUPS.RUN_THE_GAME
 	});
 
+	// Item names the GM refused in the rest window's Scan Player Inventories, lower-cased,
+	// so a later scan does not offer them as new again. Not shown: it is the scan's memory,
+	// and the window is where it is changed. See utility-rest-provisions.js.
+	game.settings.register(MODULE.ID, 'restProvisionIgnored', {
+		name: 'Rest: refused provisions',
+		scope: 'world',
+		config: false,
+		type: Array,
+		default: []
+	});
+
 	// What the GM last chose in the rest window, so it opens where they left it.
 	//
 	// PER USER rather than per device: this is a preference about how someone runs

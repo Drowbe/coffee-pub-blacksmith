@@ -52,3 +52,12 @@ Seen on screen and used, but these specific behaviours were not deliberately che
 
 - [ ] Delete one of two pre-rest cards, then rest the other: the clock moves rather than waiting forever.
 - [ ] Reload mid-rest with a pre-rest card on screen: the card still works, since its state lives on the message.
+
+## Utilities: Scan Player Inventories (2026-12-02)
+
+- [ ] Open the rest window and choose **Utilities**. Expected: the rest sections and Begin Rest are gone, the scan section shows, and the footer offers a disabled Save Provisions. Choose Long Rest again: everything is back as it was, including the roster ticks.
+- [ ] Press **Scan** with a party carrying rations, a waterskin, some loot named "Berries", a Potion of Water Breathing and a flask of Holy Water. Expected: Rations and the waterskin under Current (if they are on the lists) with a count whose tooltip names who carries how many; Berries under New, ticked, with a drumstick; the potion and Holy Water not listed.
+- [ ] Untick one New item, flip another to water with its icon, and press **Save Provisions**. Expected: a notice with the food and water counts; the flipped item now under Current with a droplet; the unticked one under Ignored, unticked. Module Settings, Food Items and Water Items, show the new names after the old ones, in the old order.
+- [ ] Scan again. Expected: the refused item stays under Ignored and is not offered as New. Tick it and save: it moves to Current and leaves Ignored.
+- [ ] Untick a Current item and save. Expected: it is removed from its list and appears under Ignored on the next scan.
+- [ ] Take a long rest with food tracked for a character carrying only the newly accepted item. Expected: they eat it and the card shows a tick for food.

@@ -26,6 +26,7 @@ Blacksmith adds three things and reimplements none of the above:
 | `scripts/manager-rest.js` | Hook handling, the client split, provisions, the clock |
 | `scripts/cards-rest.js` | Card state and composition, both phases, the request completion stamp |
 | `scripts/window-rest.js` | The GM's rest window, rendering the shared `window-template.hbs` frame |
+| `scripts/utility-rest-provisions.js` | Scan Player Inventories: finds food and drink, writes the Food and Water Items lists |
 | `styles/window-rest.css` | The roster row; everything else comes from the shared window vocabulary |
 | `tools/check-rest-clients.mjs` | The invariants below, checkable from the command line |
 
@@ -348,6 +349,36 @@ Availability and consumption ask the same question, so an empty waterskin does n
 One Survival check covers both food and water. A character searching a riverbank finds the berries and the
 stream in the same hour, and two rolls would charge them twice for one activity -- so at most one level of
 exhaustion is at stake per rest.
+
+## The provisions list, and the scan that fills it
+
+What counts as food and water is two world settings, **Food Items** and **Water Items**: comma-separated
+item names, matched on the trimmed, lower-cased name and searched in order, so the first listed is eaten
+first. They are the only thing a rest reads.
+
+The rest window's **Utilities** tab fills them. **Scan Player Inventories** (`utility-rest-provisions.js`)
+reads every inventory in `api.party.resting()` and sorts what it finds into three groups: **Current** (every
+name on the two lists, carried or not), **New** (looks like food or drink and is on neither list), and
+**Ignored** (refused before). Save writes the verdicts back:
+
+- **Order is kept.** Kept names stay where they were; accepted names go after them. An item switched from
+  food to water leaves the food list and goes to the end of the water list.
+- **A refusal is remembered** in `restProvisionIgnored` (hidden, `world`, lower-cased names), so an item is
+  not offered as new on every scan. An accepted item comes off it, so changing your mind works both ways.
+- **A name with a comma cannot be listed**, since the list is comma-separated. Its row is shown, disabled, so
+  the GM knows it was found.
+
+The scan **suggests**; it never writes without Save, and the settings stay hand-editable. A name is a
+candidate when it is a physical item (not a weapon) and either dnd5e's consumable **Food** subtype or a
+whole-word match against a food or drink vocabulary. Potions, poisons, scrolls, wands, rods and ammunition
+are never candidates whatever their name ("Potion of Water Breathing"), and a few words veto a match ("Holy
+Water", "Flask of Oil"). Drink words decide water; dnd5e's Food subtype covers drink too, so the name decides
+there as well.
+
+The tab is a third segment in the rest-type toggle, but **it is not a rest type**: `_tab` and `_restType` are
+separate, so leaving Utilities finds the rest that was chosen. It hides sections with `is-tab-hidden`, a
+different class from the rest type's `is-hidden`, so neither undoes the other. Like the rest toggle, neither
+the tab nor the scan re-renders, which would rebuild the roster and lose its ticks.
 
 ## Foraging and exhaustion are two questions, not one
 

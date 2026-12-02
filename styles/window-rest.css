@@ -156,3 +156,47 @@
 .blacksmith-rest-tool-window .is-hidden {
     display: none;
 }
+
+/* The tab is a separate class from the rest type's, so neither can undo the other: a
+   short rest's sections stay hidden while Utilities is open and when it closes. */
+.blacksmith-rest-tool-window .is-tab-hidden {
+    display: none;
+}
+
+/* --- Utilities: provisions ---------------------------------------
+   A row is the roster row (checkbox, picture, name, a count down the right) with
+   the food/water switch beside it. The switch sits outside the label so pressing
+   it does not tick the box. */
+.blacksmith-rest-tool-window .blacksmith-rest-provision {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.blacksmith-rest-tool-window .blacksmith-rest-provision > .blacksmith-rest-member {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.blacksmith-rest-tool-window .blacksmith-rest-provision-group {
+    display: flex;
+    flex-direction: column;
+    margin-top: 6px;
+}
+
+.blacksmith-rest-tool-window .blacksmith-rest-provision-group-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 4px;
+    font-size: 0.85em;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: var(--blacksmith-tool-text-muted);
+}
+
+/* A name the list cannot hold: shown, so the GM knows it was found, but not offered. */
+.blacksmith-rest-tool-window .blacksmith-rest-provision:has(input:disabled) .blacksmith-rest-member {
+    opacity: 0.55;
+    cursor: default;
+}
