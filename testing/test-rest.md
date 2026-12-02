@@ -53,11 +53,22 @@ Seen on screen and used, but these specific behaviours were not deliberately che
 - [ ] Delete one of two pre-rest cards, then rest the other: the clock moves rather than waiting forever.
 - [ ] Reload mid-rest with a pre-rest card on screen: the card still works, since its state lives on the message.
 
-## Utilities: Scan Player Inventories (2026-12-02)
+## Provisions tab (2026-12-02)
 
-- [ ] Open the rest window and choose **Utilities**. Expected: the rest sections and Begin Rest are gone, the scan section shows, and the footer offers a disabled Save Provisions. Choose Long Rest again: everything is back as it was, including the roster ticks.
-- [ ] Press **Scan** with a party carrying rations, a waterskin, some loot named "Berries", a Potion of Water Breathing and a flask of Holy Water. Expected: Rations and the waterskin under Current (if they are on the lists) with a count whose tooltip names who carries how many; Berries under New, ticked, with a drumstick; the potion and Holy Water not listed.
+- [ ] Open the rest window and choose **Provisions**. Expected: the Provisions segment is the highlighted one (not Long Rest), the rest sections and Begin Rest are gone, and the list is already there without pressing anything, with Save Provisions enabled. Choose Long Rest: everything is back as it was, including the roster ticks, and Long Rest is highlighted. Do the same with Short Rest.
+- [ ] With a party carrying rations, a waterskin, loot named "Berries", a Potion of Water Breathing and a flask of Holy Water (put the rations in a backpack): Rations and the waterskin are under Current with a count whose tooltip names who carries how many; Berries is under New, ticked, with a drumstick; the potion and Holy Water are not listed. An item of dnd5e's Food type whose name has no food word (an herb) is under New **unticked**, after the ticked rows, with a tooltip saying why.
 - [ ] Untick one New item, flip another to water with its icon, and press **Save Provisions**. Expected: a notice with the food and water counts; the flipped item now under Current with a droplet; the unticked one under Ignored, unticked. Module Settings, Food Items and Water Items, show the new names after the old ones, in the old order.
-- [ ] Scan again. Expected: the refused item stays under Ignored and is not offered as New. Tick it and save: it moves to Current and leaves Ignored.
-- [ ] Untick a Current item and save. Expected: it is removed from its list and appears under Ignored on the next scan.
-- [ ] Take a long rest with food tracked for a character carrying only the newly accepted item. Expected: they eat it and the card shows a tick for food.
+- [ ] Press **Scan Inventories**. Expected: the refused item stays under Ignored. Tick it and save: it moves to Current and leaves Ignored.
+- [ ] Untick a Current item and save. Expected: it is removed from its list and shows under Ignored.
+
+## Choosing provisions on a long rest (2026-12-02)
+
+Needs a player client. Track food and water, foraging on, exhaustion on.
+
+- [ ] A character carrying only Rations and a Waterskin rests. Expected: both eaten at once, ticks on the card, no button.
+- [ ] Give them Cheese too (with Cheese on Food Items). Expected: Food shows an hourglass and "Choose what to eat", Water a tick, and a **Choose Provisions** button. The player presses it: the dialog lists Rations and Cheese, then Something else, then Forage instead / Go without. Choosing Cheese ticks Food with "Cheese" beneath and uses one cheese; the rations are untouched.
+- [ ] Choose something else (loot named "Berries" that is on neither list). Expected: the card says "Asked the GM about Berries", and a dialog pops up on the GM's screen. **Allow**: Food ticks with "Berries", one berry is used, and Berries is now on Food Items. Repeat with another item and **Deny**: the card says "The GM said no to ...", the button returns, and that item is no longer offered in the dialog.
+- [ ] A character with no listed food but loot in the pack: the card shows **Forage for Food and Water** and **Eat or Drink Something Else**. Something else allowed resolves Food; the forage button stays for Water if it is still owed.
+- [ ] Choose Go without for food, then fail the forage for water. Expected: one level of exhaustion in total.
+- [ ] As GM, press Choose Provisions on a player's card and pick something else. Expected: no approval dialog; it is eaten and added to the list.
+- [ ] Turn foraging off; a character with nothing listed but loot in the pack rests. Expected: no exhaustion yet, a Choose Provisions button; choosing Go without applies the level.

@@ -5,6 +5,11 @@
 // comes back. Built on Foundry v13's own query API rather than on
 // sockets, and deliberately NOT part of api.sockets — see below.
 //
+// And the reverse, `askUser`: a GM asks ONE player, whose client runs
+// the op and answers. Same query, same verified identity; the target
+// refuses any caller who is not a GM, so a player cannot use it to put
+// a dialog on another player's screen.
+//
 // It routes and it elects. It does not authorize. What it DOES give a
 // handler is a caller identity the requester could not have forged,
 // which is the one thing no consumer can obtain for itself.
@@ -19,6 +24,7 @@
 
 import { MODULE } from './const.js';
 import { postConsoleAndNotification } from './api-core.js';
+import { HookManager } from './manager-hooks.js';
 
 /**
  * The single core query this module registers. Core reserves unprefixed names
@@ -28,6 +34,12 @@ const QUERY_NAME = `${MODULE.ID}.gmRequest`;
 
 /** Default wait before a request gives up. Core enforces no timeout of its own. */
 const DEFAULT_TIMEOUT_MS = 15000;
+
+/**
+ * Default wait for `askUser`. Longer than a GM request's, because the usual answer comes from a
+ * person reading a dialog rather than from code.
+ */
+const DEFAULT_ASK_TIMEOUT_MS = 60000;
 
 /** How long a captured identity may sit unclaimed before it is swept. */
 const IDENTITY_TTL_MS = 60000;
@@ -39,11 +51,21 @@ const CODES = Object.freeze({
     UNKNOWN_OP: 'UNKNOWN_OP',
     TIMEOUT: 'TIMEOUT',
     HANDLER_ERROR: 'HANDLER_ERROR',
-    IDENTITY_UNVERIFIED: 'IDENTITY_UNVERIFIED'
+    IDENTITY_UNVERIFIED: 'IDENTITY_UNVERIFIED',
+    // askUser only.
+    NOT_GM: 'NOT_GM',
+    USER_NOT_FOUND: 'USER_NOT_FOUND',
+    USER_NOT_ACTIVE: 'USER_NOT_ACTIVE'
 });
 
-/** op -> { handler, module } */
+/** op -> { handler, module }. Ops the GM answers. */
 const _ops = new Map();
+
+/**
+ * op -> { handler, module }. Ops a player answers when a GM asks them. A separate table, so a GM op
+ * can never be reached through askUser, nor a user op through request.
+ */
+const _userOps = new Map();
 
 /** correlationId -> { userId, at }. Populated by the socket listener, read once by the handler. */
 const _verifiedCallers = new Map();
@@ -155,11 +177,11 @@ function _takeVerifiedCaller(correlationId) {
  * @param {User} user
  * @returns {Promise<object>}
  */
-async function _dispatch(op, payload, user) {
-    const entry = _ops.get(op);
+async function _dispatch(op, payload, user, table = _ops, context = undefined) {
+    const entry = table.get(op);
     if (!entry) return fail(CODES.UNKNOWN_OP, { op });
     try {
-        const result = await entry.handler(payload, user);
+        const result = await entry.handler(payload, user, context);
         // A handler that returns nothing has succeeded and said nothing about it.
         return result ?? { ok: true };
     } catch (error) {
@@ -188,24 +210,58 @@ async function _dispatch(op, payload, user) {
  * @returns {boolean} False if the op was malformed or already taken.
  */
 function registerOp({ op, handler, module } = {}) {
+    return _register(_ops, 'op', { op, handler, module });
+}
+
+/** The one registration rule, for both tables. */
+function _register(table, label, { op, handler, module } = {}) {
     if (!op || typeof op !== 'string' || !op.includes('.')) {
         postConsoleAndNotification(MODULE.NAME,
-            'GM request: op must be a module-prefixed string, e.g. "my-module.doThing"', op, false, false);
+            `GM request: ${label} must be a module-prefixed string, e.g. "my-module.doThing"`, op, false, false);
         return false;
     }
     if (typeof handler !== 'function') {
         postConsoleAndNotification(MODULE.NAME, `GM request: handler for "${op}" is not a function`, '', false, false);
         return false;
     }
-    if (_ops.has(op)) {
+    if (table.has(op)) {
         postConsoleAndNotification(MODULE.NAME,
-            `GM request: "${op}" is already registered by ${_ops.get(op).module ?? 'an unknown module'}; refusing to replace it`,
+            `GM request: ${label} "${op}" is already registered by ${table.get(op).module ?? 'an unknown module'}; refusing to replace it`,
             '', false, false);
         return false;
     }
-    _ops.set(op, { handler, module: module ?? null });
-    postConsoleAndNotification(MODULE.NAME, `GM request: registered op "${op}"`, '', true, false);
+    table.set(op, { handler, module: module ?? null });
+    postConsoleAndNotification(MODULE.NAME, `GM request: registered ${label} "${op}"`, '', true, false);
     return true;
+}
+
+/**
+ * Register an op a PLAYER answers when a GM asks them through `askUser`. Call it on every client:
+ * any player may be the one asked.
+ *
+ * The handler runs only for a verified GM caller. Blacksmith refuses anyone else with NOT_GM before
+ * it is called, so a player cannot put your dialog on another player's screen.
+ *
+ * @param {object} options
+ * @param {string} options.op - Module-prefixed, e.g. 'coffee-pub-squire.acceptTransfer'.
+ * @param {Function} options.handler - `(payload, gm, { timeout }) => result`. `gm` is the VERIFIED
+ *   GM who asked; `timeout` is how long they will wait, so a dialog can close itself once its
+ *   answer would no longer be heard.
+ * @param {string} [options.module]
+ * @returns {boolean} False if the op was malformed or already taken.
+ */
+function registerUserOp({ op, handler, module } = {}) {
+    return _register(_userOps, 'user op', { op, handler, module });
+}
+
+/** Remove a user op. Returns false if it was not registered. */
+function unregisterUserOp(op) {
+    return _userOps.delete(op);
+}
+
+/** Registered user ops. Diagnostics. */
+function getRegisteredUserOps() {
+    return [..._userOps.entries()].map(([op, entry]) => ({ op, module: entry.module }));
 }
 
 /**
@@ -272,6 +328,80 @@ async function request(op, payload = null, { timeout = DEFAULT_TIMEOUT_MS } = {}
 }
 
 /**
+ * Ask one user to run an op on their own client, and wait for the answer. GM only.
+ *
+ * The usual use is a decision only that player can make: accept this item, take this offer. The
+ * op's handler shows the dialog and returns the answer.
+ *
+ * THE TARGET LEAVING IS OURS TO NOTICE. A user who disconnects while their dialog is open never
+ * answers, and `User#query` resolves only on an answer. So a request also ends, with
+ * USER_NOT_ACTIVE, the moment that user disconnects, rather than waiting out the whole timeout.
+ *
+ * A GM asking themself runs the handler locally.
+ *
+ * @param {User|string} userOrId - The user to ask.
+ * @param {string} op - A user op, registered with `registerUserOp`.
+ * @param {*} [payload] - JSON-serializable. Untrusted on arrival, like any payload.
+ * @param {object} [options]
+ * @param {number} [options.timeout=60000] - Milliseconds before giving up. Long values are fine.
+ * @returns {Promise<object>} The handler's result, or `{ ok: false, code }`.
+ */
+async function askUser(userOrId, op, payload = null, { timeout = DEFAULT_ASK_TIMEOUT_MS } = {}) {
+    if (!game.user?.isGM) return fail(CODES.NOT_GM, { op });
+
+    const id = typeof userOrId === 'string' ? userOrId : userOrId?.id;
+    const target = id ? game.users?.get(id) ?? null : null;
+    if (!target) return fail(CODES.USER_NOT_FOUND, { op, userId: id ?? null });
+
+    if (target.id === game.user.id) {
+        if (!_userOps.has(op)) return fail(CODES.UNKNOWN_OP, { op });
+        return _dispatch(op, payload, game.user, _userOps, { timeout });
+    }
+
+    if (!_installed) return fail(CODES.QUERY_UNAVAILABLE, { reason: 'GM request API did not initialize' });
+    if (!target.active) return fail(CODES.USER_NOT_ACTIVE, { op, userId: target.id });
+    if (!game.user.hasPermission?.('QUERY_USER')) return fail(CODES.NO_QUERY_PERMISSION);
+
+    const correlationId = foundry.utils.randomID();
+    const context = `gm-request-ask-${correlationId}`;
+    let timer = null;
+
+    try {
+        const answered = await Promise.race([
+            // Core arms no timer for this; the value only reaches the handler. Ours is below.
+            target.query(QUERY_NAME, { channel: 'user', op, payload, correlationId }, { timeout }),
+            new Promise((resolve) => {
+                timer = setTimeout(() => resolve(fail(CODES.TIMEOUT, { op, waitedMs: timeout })), timeout);
+            }),
+            new Promise((resolve) => {
+                HookManager.registerHook({
+                    name: 'userConnected',
+                    description: `GM request: end askUser "${op}" if its user disconnects`,
+                    context,
+                    priority: 3,
+                    callback: (user, connected) => {
+                        // --- BEGIN - HOOKMANAGER CALLBACK ---
+                        if ((user?.id === target.id) && !connected) {
+                            resolve(fail(CODES.USER_NOT_ACTIVE, { op, userId: target.id }));
+                        }
+                        // --- END - HOOKMANAGER CALLBACK ---
+                    }
+                });
+            })
+        ]);
+        return answered ?? fail(CODES.HANDLER_ERROR, { op, reason: 'handler returned nothing' });
+    } catch (error) {
+        // `User#query` throws for a target that went inactive between the check above and the send.
+        if (!target.active) return fail(CODES.USER_NOT_ACTIVE, { op, userId: target.id });
+        postConsoleAndNotification(MODULE.NAME, `GM request: askUser "${op}" failed`, error, false, false);
+        return fail(CODES.HANDLER_ERROR, { op, message: error?.message });
+    } finally {
+        if (timer) clearTimeout(timer);
+        HookManager.disposeByContext(context);
+    }
+}
+
+/**
  * True when a handler can be given a caller identity the requester could not have forged. False
  * means every request is refused rather than answered with a claimed one.
  */
@@ -294,8 +424,8 @@ function initialize() {
 
     _identityCaptureActive = _installIdentityCapture();
 
-    CONFIG.queries[QUERY_NAME] = async (data) => {
-        const { op, payload, correlationId } = data ?? {};
+    CONFIG.queries[QUERY_NAME] = async (data, queryContext) => {
+        const { op, payload, correlationId, channel } = data ?? {};
 
         // Closed, not degraded. Falling back to a claimed id here would hand every handler in the
         // suite an identity that any client could choose, which is the defect this exists to fix.
@@ -303,6 +433,14 @@ function initialize() {
 
         const user = _takeVerifiedCaller(correlationId);
         if (!user) return fail(CODES.IDENTITY_UNVERIFIED, { op: op ?? null });
+
+        // askUser: only a GM may ask, checked against the VERIFIED caller. `channel` is the caller's
+        // own claim, so it picks the table and nothing more: a player claiming it is still refused
+        // here, and no GM op is reachable through it.
+        if (channel === 'user') {
+            if (!user.isGM) return fail(CODES.NOT_GM, { op: op ?? null });
+            return _dispatch(op, payload, user, _userOps, { timeout: queryContext?.timeout ?? null });
+        }
 
         return _dispatch(op, payload, user);
     };
@@ -318,9 +456,16 @@ const GMRequestAPI = {
     unregisterOp,
     getRegisteredOps,
     request,
+    registerUserOp,
+    unregisterUserOp,
+    getRegisteredUserOps,
+    askUser,
     hasVerifiedIdentity,
     CODES,
     QUERY_NAME
 };
 
-export { GMRequestAPI, initialize, registerOp, unregisterOp, getRegisteredOps, request, hasVerifiedIdentity, CODES };
+export {
+    GMRequestAPI, initialize, registerOp, unregisterOp, getRegisteredOps, request,
+    registerUserOp, unregisterUserOp, getRegisteredUserOps, askUser, hasVerifiedIdentity, CODES
+};

@@ -117,6 +117,53 @@ export default {
             }
         },
         {
+            id: 'ask-user-local',
+            tier: 'headless',
+            group: 'GM Request',
+            label: 'askUser: a GM asking themself answers locally, and the two op tables never cross',
+            note: 'Asking a real player needs a second client; see testing/verification-queue.md.',
+            run: async ({ expect, log }) => {
+                const api = requireApi('gmRequest');
+                const gm = api.gmRequest;
+                for (const method of ['askUser', 'registerUserOp', 'unregisterUserOp', 'getRegisteredUserOps']) {
+                    expect.ok(`gmRequest.${method} is a function`, typeof gm[method] === 'function');
+                }
+                if (!game.user.isGM) {
+                    const refused = await gm.askUser(game.user.id, OP, {});
+                    expect('a player cannot ask', refused.code, gm.CODES.NOT_GM);
+                    return;
+                }
+                try {
+                    expect('a well-formed user op registers',
+                        gm.registerUserOp({ op: OP, module: 'harness', handler: (p, u, ctx) => ({ ok: true, seen: p?.n, caller: u?.id, timeout: ctx?.timeout }) }),
+                        true);
+                    expect.ok('and it appears in diagnostics', gm.getRegisteredUserOps().some(entry => entry.op === OP));
+
+                    const result = await gm.askUser(game.user, OP, { n: 7 }, { timeout: 5000 });
+                    expect('the op answered', result.ok, true);
+                    expect('the payload arrived', result.seen, 7);
+                    expect('the caller is this GM', result.caller, game.user.id);
+                    expect('the handler was told the timeout', result.timeout, 5000);
+
+                    const crossed = await gm.request(OP, {});
+                    expect('a user op is NOT reachable through request', crossed.code, gm.CODES.UNKNOWN_OP);
+
+                    const nobody = await gm.askUser('noSuchUserId000', OP, {});
+                    expect('an unknown user is refused', nobody.code, gm.CODES.USER_NOT_FOUND);
+
+                    const away = game.users.find(user => !user.active);
+                    if (away) {
+                        const inactive = await gm.askUser(away, OP, {});
+                        expect('an inactive user is refused at once', inactive.code, gm.CODES.USER_NOT_ACTIVE);
+                    } else {
+                        log('Every user is connected, so the inactive refusal was not exercised.');
+                    }
+                } finally {
+                    gm.unregisterUserOp(OP);
+                }
+            }
+        },
+        {
             id: 'identity-two-client',
             tier: 'interactive',
             group: 'GM Request',

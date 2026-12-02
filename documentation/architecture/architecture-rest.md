@@ -356,7 +356,7 @@ What counts as food and water is two world settings, **Food Items** and **Water 
 item names, matched on the trimmed, lower-cased name and searched in order, so the first listed is eaten
 first. They are the only thing a rest reads.
 
-The rest window's **Utilities** tab fills them. **Scan Player Inventories** (`utility-rest-provisions.js`)
+The rest window's **Provisions** tab fills them. It opens on a scan (`utility-rest-provisions.js`) that
 reads every inventory in `api.party.resting()` and sorts what it finds into three groups: **Current** (every
 name on the two lists, carried or not), **New** (looks like food or drink and is on neither list), and
 **Ignored** (refused before). Save writes the verdicts back:
@@ -368,6 +368,12 @@ name on the two lists, carried or not), **New** (looks like food or drink and is
 - **A name with a comma cannot be listed**, since the list is comma-separated. Its row is shown, disabled, so
   the GM knows it was found.
 
+**Containers need no handling of their own**, for the scan or for eating. dnd5e keeps a container's contents
+on an actor as ordinary embedded items carrying `system.container` (`ContainerData#contents` filters
+`actor.items`, `dnd5e.mjs:30098`, 6.0.6), so `actor.items` already includes everything in every bag, nested
+ones too. Both the scan and `_findProvision` iterate `actor.items`, and consuming updates the item where it
+lies.
+
 The scan **suggests**; it never writes without Save, and the settings stay hand-editable. A name is a
 candidate when it is a physical item (not a weapon) and either dnd5e's consumable **Food** subtype or a
 whole-word match against a food or drink vocabulary. Potions, poisons, scrolls, wands, rods and ammunition
@@ -375,10 +381,66 @@ are never candidates whatever their name ("Potion of Water Breathing"), and a fe
 Water", "Flask of Oil"). Drink words decide water; dnd5e's Food subtype covers drink too, so the name decides
 there as well.
 
+**A subtype-only match is offered unticked.** Content applies the Food subtype generously -- one real world
+had thirty herbs carrying it -- so a New row is ticked only when its name says food or drink (`suggested` on
+the scan row), and the unticked ones sort after the ticked. Saving with them unticked puts them on the
+ignored list like any refusal, which is what keeps them out of New on the next scan.
+
 The tab is a third segment in the rest-type toggle, but **it is not a rest type**: `_tab` and `_restType` are
-separate, so leaving Utilities finds the rest that was chosen. It hides sections with `is-tab-hidden`, a
+separate, so leaving Provisions finds the rest that was chosen. It hides sections with `is-tab-hidden`, a
 different class from the rest type's `is-hidden`, so neither undoes the other. Like the rest toggle, neither
 the tab nor the scan re-renders, which would rebuild the roster and lose its ticks.
+
+**The toggle is set twice.** The window's action delegation calls `preventDefault()` on every click it
+handles, and on a radio that is a cancelled activation: when the event finishes, the browser re-checks the
+radio that was checked before. Setting `checked` inside the handler is undone, so the sections switched while
+the toggle kept showing the old choice. `_syncToggle` runs again on a zero timeout, after that restore. Any
+radio wired through `data-action` has the same problem.
+
+## Choosing what to eat
+
+One listed provision is eaten without asking. Two or more are the player's choice, and nothing is eaten
+until it is made: the need is recorded as `choose`, and the card carries a **Choose Provisions** button. A
+need with nothing listed that would be foraged (`pending`) is also open to a choice when the character
+carries anything else (`canOther`), which is the "but I have berries" case; its button reads **Eat or Drink
+Something Else**, beside the Forage button.
+
+The states a need can be in, on `provisions.food` / `provisions.water`:
+
+| State | Meaning | Card |
+|---|---|---|
+| `ate`, `foraged` | Settled | Tick; `items[need]` names what was eaten when there was a choice |
+| `hungry` | Went without | Cross |
+| `pending` | Forage owed | Hourglass, Forage button |
+| `choose` | Choice owed | Hourglass, Choose Provisions button |
+| `awaiting` | Something else is with the GM | Hourglass, "Asked the GM about ..." |
+
+The dialog runs on the clicking client and reads the **live** actor, not the card, since minutes have
+passed. Its options are the listed provisions, then **something else**: consumables, loot and containers on
+neither list (`RestManager.OTHER_TYPES`), including anything the Provisions tab refused, since arguing for it
+is the point; then Forage instead and Go without.
+
+The choice crosses to the GM on `PROVISION_GM_PROXY`. **Whether an item is listed is decided there, from the
+settings, never taken from the payload**, and no approval flag crosses the socket: only a GM's own click,
+which calls `_applyProvisionChoice(payload, { approved: true })` directly, skips asking. Something else
+from a player becomes `awaiting`, and `_askToAllow` opens a confirm on the GM's screen. That is **not
+awaited** inside the socket handler, because the player's `executeAsGM` would hang for as long as the GM
+takes to answer.
+
+`_settleRequest` applies the answer after re-reading the card, since it may have changed meanwhile. Allowed:
+one is used and the name goes onto that list through `acceptProvision`, which touches only that list (the
+tab's `saveProvisions` would also take a name off the other list, which is right there and wrong here).
+Denied, or the dialog closed: the need goes back to what it was (`choose` or `pending`), `declinedLast` puts
+the refusal on the row, and `declined` keeps the item out of this card's offers.
+
+**With foraging off, something else in the pack defers the level.** A character with nothing listed used to
+be charged exhaustion inside `_provision`. If they carry something else they are now asked, and Go without
+is where the level is charged. A table that forages automatically (`restForagePlayerRolls` off) is never
+asked: it has chosen not to be.
+
+**A night costs at most one level, however it is reached.** `_chargeExhaustion` and `_applyForage` both
+leave `provisions.exhaustion` alone when it is already set, so going without water and then failing the
+forage for food charges once.
 
 ## Foraging and exhaustion are two questions, not one
 

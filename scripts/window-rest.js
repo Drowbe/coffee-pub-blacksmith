@@ -82,14 +82,17 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
     _restType = 'long';
 
     /**
-     * Which tab is showing: the rest itself, or the utilities that set it up.
+     * Which tab is showing: the rest itself, or the provisions list it eats from.
      *
-     * Kept apart from `_restType` so a GM who looks at Utilities and comes back finds the
+     * Kept apart from `_restType` so a GM who looks at Provisions and comes back finds the
      * rest they had chosen, not a default.
      */
     _tab = 'rest';
 
-    /** The last provisions scan, so a re-render can redraw it. Null until the GM scans. */
+    /**
+     * The last provisions scan, so a re-render while the tab is open can redraw it. Replaced
+     * on every visit to the tab; see `_setTab`.
+     */
     _provisionScan = null;
 
     // Handlers receive the instance as their third argument, so they never resolve a
@@ -277,9 +280,9 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
                             <i class="fa-solid fa-utensils"></i><span>Short Rest</span>
                         </label>
                         <label class="blacksmith-tool-segment">
-                            <input type="radio" name="blacksmith-rest-type" value="utilities"
-                                data-action="rest-tab" data-tab="utilities">
-                            <i class="fa-solid fa-toolbox"></i><span>Utilities</span>
+                            <input type="radio" name="blacksmith-rest-type" value="provisions"
+                                data-action="rest-tab" data-tab="provisions">
+                            <i class="fa-solid fa-basket-shopping"></i><span>Provisions</span>
                         </label>
                     </div>
                 </div>
@@ -371,19 +374,19 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
                         full. Leave it off and each character chooses their own dice, one at a time, from their card.</div>
                 </div>
 
-                <!-- The Utilities tab. Last in the markup because it never shows beside the
+                <!-- The Provisions tab. Last in the markup because it never shows beside the
                      sections above: the tab hides them all. -->
-                <div class="blacksmith-tool-section blacksmith-rest-utilities" data-rest-tab="utilities">
+                <div class="blacksmith-tool-section blacksmith-rest-provision-list" data-rest-tab="provisions">
                     <div class="blacksmith-tool-section-title">
                         <i class="fa-solid fa-basket-shopping"></i>
-                        <span>Scan Player Inventories</span>
+                        <span>Food and Water</span>
                         <span class="blacksmith-tool-section-actions">
                             <button type="button" class="blacksmith-tool-btn" data-action="rest-provision-scan"
-                                data-tooltip="Search every party member's inventory for food and drink"><i class="fa-solid fa-magnifying-glass"></i> Scan</button>
+                                data-tooltip="Search every party member's inventory again"><i class="fa-solid fa-magnifying-glass"></i> Scan Inventories</button>
                         </span>
                     </div>
-                    <div class="blacksmith-tool-hint">Finds food and drink in the party's packs. Checked items count as
-                        food or water on a long rest; uncheck anything that should not. The icon on each row says which it counts as.</div>
+                    <div class="blacksmith-tool-hint">What counts as food or water on a long rest, and anything in the
+                        party's packs that looks like it should. Uncheck what should not count; the icon on each row says which it counts as.</div>
                     <div class="blacksmith-rest-provision-results"></div>
                 </div>
             </div>`;
@@ -420,7 +423,10 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
         // makes a GM distrust the rest of the form: they tick a box, watch nothing
         // happen, and are right to wonder what else does nothing.
         this._syncRestType();
-        if (this._provisionScan) this._renderProvisions(this._provisionScan);
+        // Reopened on the Provisions tab: scan again, as a visit to the tab does. A
+        // re-render while open redraws the scan the GM is working on.
+        if (options?.isFirstRender && (this._tab === 'provisions')) this._scanProvisions();
+        else if (this._provisionScan) this._renderProvisions(this._provisionScan);
     }
 
     /**
@@ -434,16 +440,16 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
         if (!root) return;
 
         const isLong = this._restType !== 'short';
-        const onUtilities = this._tab === 'utilities';
+        const onProvisions = this._tab === 'provisions';
 
-        // THE TAB FIRST: on Utilities nothing about the rest shows. The rest-type rules
+        // THE TAB FIRST: on Provisions nothing about the rest shows. The rest-type rules
         // below only decide which of the rest's own sections show once it is back, and use
         // a different class so the two never undo each other.
         for (const section of root.querySelectorAll('[data-rest-tab]')) {
             section.classList.toggle('is-tab-hidden', section.dataset.restTab !== this._tab);
         }
-        root.querySelector('.blacksmith-rest-begin')?.classList.toggle('is-hidden', onUtilities);
-        root.querySelector('.blacksmith-rest-provision-save')?.classList.toggle('is-hidden', !onUtilities);
+        root.querySelector('.blacksmith-rest-begin')?.classList.toggle('is-hidden', onProvisions);
+        root.querySelector('.blacksmith-rest-provision-save')?.classList.toggle('is-hidden', !onProvisions);
 
         // A SHORT REST HAS NO NEW DAY DEFAULT, NO HIT POINT OPTIONS AND NO RATIONS, so
         // those controls must not sit there looking live -- `restTypes.short` declares
@@ -462,11 +468,25 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
             root.querySelector(selector)?.classList.toggle('is-hidden', isLong);
         }
 
+        this._syncToggle();
+        // AGAIN, AFTER THE CLICK HAS FINISHED. The window's action delegation calls
+        // `preventDefault()` on every click it handles, and on a radio that is a
+        // cancelled activation: once the event is done, the browser puts the PREVIOUSLY
+        // checked radio back, undoing what was just set here. The sections switched but
+        // the toggle still showed the old choice. A timeout runs after that restore.
+        setTimeout(() => this._syncToggle(), 0);
+    }
+
+    /** Check the toggle's segment for the current tab and rest type. */
+    _syncToggle() {
+        const root = this._getRoot();
+        if (!root) return;
+        const onProvisions = this._tab === 'provisions';
         for (const radio of root.querySelectorAll('[data-action="rest-type"]')) {
-            radio.checked = !onUtilities && radio.dataset.restType === this._restType;
+            radio.checked = !onProvisions && radio.dataset.restType === this._restType;
         }
-        const utilities = root.querySelector('[data-action="rest-tab"][data-tab="utilities"]');
-        if (utilities) utilities.checked = onUtilities;
+        const provisions = root.querySelector('[data-action="rest-tab"][data-tab="provisions"]');
+        if (provisions) provisions.checked = onProvisions;
     }
 
     /**
@@ -497,11 +517,11 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
      */
     _setRestType(restType) {
         const next = restType === 'short' ? 'short' : 'long';
-        // Pressing a rest type also leaves Utilities, even for the rest already chosen.
-        const leavingUtilities = this._tab !== 'rest';
+        // Pressing a rest type also leaves Provisions, even for the rest already chosen.
+        const leavingProvisions = this._tab !== 'rest';
         this._tab = 'rest';
         if (next === this._restType) {
-            if (leavingUtilities) this._syncRestType();
+            if (leavingProvisions) this._syncRestType();
             return;
         }
 
@@ -513,14 +533,20 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
         this._syncRestType();
     }
 
-    /** Show the Utilities tab. Like `_setRestType`, not a re-render: the roster's ticks are kept. */
+    /** Show the Provisions tab. Like `_setRestType`, not a re-render: the roster's ticks are kept. */
     _setTab(tab) {
-        this._tab = tab === 'utilities' ? 'utilities' : 'rest';
+        this._tab = tab === 'provisions' ? 'provisions' : 'rest';
         this._syncRestType();
+        // THE LIST IS THE TAB'S CONTENT, so it is there when the tab opens rather than
+        // behind a button. FRESH ON EVERY VISIT: unsaved ticks are discarded, not kept.
+        // The window is a singleton that outlives being closed, so a cached scan would
+        // otherwise come back days later showing a GM what they decided not to save,
+        // against inventories that have changed since.
+        if (this._tab === 'provisions') this._scanProvisions();
     }
 
     // ==============================================================
-    // ===== UTILITIES: PROVISIONS ==================================
+    // ===== THE PROVISIONS TAB =====================================
     // ==============================================================
 
     _scanProvisions() {
@@ -550,13 +576,17 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
                 ? entry.carriers.map((c) => `${c.name}: ${c.count}`).join(', ')
                 : 'Nobody in the party carries this';
             const isWater = entry.kind === 'water';
-            const nameTip = entry.listable
-                ? ''
-                : ` data-tooltip="${esc('This name has a comma in it, which the Food Items and Water Items lists cannot hold. Rename the item to use it.')}"`;
+            // A row only dnd5e's Food type matched is offered, not ticked: content applies that
+            // type to whole herb compendiums.
+            const tick = checked && entry.listable && entry.suggested !== false;
+            const tip = !entry.listable
+                ? 'This name has a comma in it, which the Food Items and Water Items lists cannot hold. Rename the item to use it.'
+                : (checked && !tick ? 'Marked as food on the item, but nothing in its name says so. Tick it to count it.' : '');
+            const nameTip = tip ? ` data-tooltip="${esc(tip)}"` : '';
             return `
                 <div class="blacksmith-rest-provision" data-key="${esc(entry.key)}" data-name="${esc(entry.name)}" data-kind="${isWater ? 'water' : 'food'}">
                     <label class="blacksmith-rest-member"${nameTip}>
-                        <input type="checkbox" name="rest-provision"${checked && entry.listable ? ' checked' : ''}${entry.listable ? '' : ' disabled'}>
+                        <input type="checkbox" name="rest-provision"${tick ? ' checked' : ''}${entry.listable ? '' : ' disabled'}>
                         <img src="${esc(entry.img ?? 'icons/svg/item-bag.svg')}" alt="">
                         <span class="blacksmith-rest-member-name">${esc(entry.name)}</span>
                         <span class="blacksmith-rest-member-hp" data-tooltip="${esc(carried)}">${entry.carriers.length ? total : '&ndash;'}</span>

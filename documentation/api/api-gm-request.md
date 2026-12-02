@@ -77,6 +77,44 @@ verified *who* is asking says nothing about whether *what* they asked for is all
 
 Never read an identity out of `payload`. If you find one there, it is either redundant or a hole.
 
+## Asking a player: `askUser`
+
+The reverse direction. A GM asks **one** player, whose client runs the op and answers. The usual use is a
+decision only that player can make, such as accepting an item someone is handing them.
+
+Register the op on **every** client, because any player may be the one asked:
+
+```js
+blacksmith.gmRequest.registerUserOp({
+    op: 'my-module.acceptTransfer',
+    module: 'my-module',
+    handler: async (payload, gm, { timeout }) => {
+        const accepted = await showMyDialog(payload, { closeAfterMs: timeout });
+        return { ok: true, accepted };
+    }
+});
+```
+
+Ask from the GM's client:
+
+```js
+const result = await blacksmith.gmRequest.askUser(userOrId, 'my-module.acceptTransfer', payload, {
+    timeout: 60000   // the default; long values are fine
+});
+```
+
+- **Only a GM can ask.** `askUser` returns `NOT_GM` when a player calls it, and the target's client refuses
+  any caller whose **verified** identity is not a GM, before the handler runs. A player cannot put your
+  dialog on another player's screen.
+- **The tables are separate.** A user op is never reachable through `request`, nor a GM op through `askUser`.
+- **The handler receives `(payload, gm, { timeout })`.** `gm` is the verified GM who asked. `timeout` is how
+  long they will wait, so a dialog can close itself once its answer would no longer be heard.
+- **A GM asking themself runs the handler locally**, as `request` does.
+- **A player who disconnects ends the request at once** with `USER_NOT_ACTIVE`, rather than leaving it to
+  wait out the timeout.
+
+`unregisterUserOp(op)` and `getRegisteredUserOps()` mirror their GM-op counterparts.
+
 ## Failure results
 
 Every failure is `{ ok: false, code, ...context }`.
@@ -90,6 +128,9 @@ Every failure is `{ ok: false, code, ...context }`.
 | `TIMEOUT` | No answer within the timeout. Carries `waitedMs`. |
 | `HANDLER_ERROR` | The handler threw, or the query itself rejected. Carries `message`. |
 | `IDENTITY_UNVERIFIED` | The answering client could not establish who called. Requests are refused rather than answered from a claimed identity. |
+| `NOT_GM` | `askUser` only: the caller is not a GM. Returned on the caller's side, and again by the target if a non-GM reaches it. |
+| `USER_NOT_FOUND` | `askUser` only: no user with that id. |
+| `USER_NOT_ACTIVE` | `askUser` only: the user is not connected, or disconnected before answering. |
 
 Your handler's own result codes pass through untouched, so use your own vocabulary for domain refusals.
 

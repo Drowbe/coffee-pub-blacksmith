@@ -93,6 +93,25 @@ side. A GM that disconnects mid-request therefore leaves the promise pending for
 `request()` races the query against its own timer for that reason. The forwarded value is still passed
 through, so a handler that wants to know how long it has can read it.
 
+## `askUser`: the same query, pointed the other way
+
+`askUser` sends the same `CONFIG.queries` entry with `channel: 'user'` in the data, and the target routes it
+to a second table, `_userOps`. Two rules make that safe:
+
+- **`channel` only picks the table.** It is the caller's claim, so it grants nothing. The target checks the
+  *verified* caller from the identity capture and refuses with `NOT_GM` unless they are a GM. A player can set
+  `channel: 'user'` and reach nothing.
+- **The tables never cross.** A GM op cannot be reached through `channel: 'user'`, and a user op cannot be
+  reached without it.
+
+**A target who disconnects never answers.** As above, the query has no timer, and nothing else settles it when
+the target leaves. So `askUser` also races a `userConnected` hook, registered through `HookManager` under a
+per-request context and disposed in `finally`, which ends the request with `USER_NOT_ACTIVE` when that user
+drops. Without it, a GM waiting on a long timeout would wait the whole of it for someone who has gone.
+
+Core v14 passes the requester's timeout to the handler in its query context (`{ timeout, user }`), and
+`askUser` hands that `timeout` to the user op so a dialog can close itself in time.
+
 ## The local-GM shortcut is not an optimisation
 
 `request()` called by a GM dispatches locally rather than querying itself. That is what makes an op work in

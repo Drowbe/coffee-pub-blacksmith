@@ -31,7 +31,7 @@ import { postConsoleAndNotification, getSettingSafely } from './api-core.js';
 import { HookManager } from './manager-hooks.js';
 import {
     buildRestState, postRestCardFromState, updateRestCard, updateRestCardState,
-    isForagePending, isRestPending, readHitDicePools
+    isForagePending, isRestPending, readHitDicePools, isChoicePending
 } from './cards-rest.js';
 import { ChatCardsAPI } from './api-chat-cards.js';
 import { RollsAPI } from './api-rolls.js';
@@ -201,6 +201,7 @@ class RestManager {
     static _registerActions() {
         ChatCardsAPI.registerAction(MODULE.ID, 'rest', ({ message }) => this._onRestClicked(message));
         ChatCardsAPI.registerAction(MODULE.ID, 'forage', ({ message }) => this._onForageClicked(message));
+        ChatCardsAPI.registerAction(MODULE.ID, 'chooseProvisions', ({ message }) => this._onChooseProvisionsClicked(message));
         ChatCardsAPI.registerAction(MODULE.ID, 'spendHitDie', ({ message, value }) => this._onSpendHitDie(message, value));
 
         if (SocketManager.isSocketReady) this._registerSocketHandlers();
@@ -217,6 +218,10 @@ class RestManager {
 
             socket.register(this.REST_GM_PROXY, (payload) => this._applyRest(payload));
             socket.register(this.FORAGE_GM_PROXY, (payload) => this._applyForage(payload));
+            // NO APPROVAL FLAG CROSSES THE SOCKET. A choice arriving here came from a
+            // player, so anything off the lists goes to the GM to allow; only a GM's own
+            // click, which never reaches the socket, may skip that.
+            socket.register(this.PROVISION_GM_PROXY, (payload) => this._applyProvisionChoice(payload));
             socket.register(this.HIT_DIE_GM_PROXY, (payload) => this._applyHitDie(payload));
 
             postConsoleAndNotification(MODULE.NAME, "Rest: GM proxies registered", "", true, false);
@@ -666,24 +671,49 @@ class RestManager {
             applyExhaustion
         };
 
-        const foodItem = wantFood
-            ? this._findProvision(actor, getSettingSafely(MODULE.ID, 'restFoodItems', 'Rations'))
-            : null;
-        const waterItem = wantWater
-            ? this._findProvision(actor, getSettingSafely(MODULE.ID, 'restWaterItems', 'Waterskin, Water (Pint)'))
-            : null;
+        const foodOptions = wantFood ? this._listedProvisions(actor, this._listFor('food')) : [];
+        const waterOptions = wantWater ? this._listedProvisions(actor, this._listFor('water')) : [];
+        const playerRolls = getSettingSafely(MODULE.ID, 'restForagePlayerRolls', true);
 
-        if (foodItem) {
-            await this._consume(foodItem);
-            outcome.food = 'ate';
-        }
-        if (waterItem) {
-            await this._consume(waterItem);
-            outcome.water = 'ate';
-        }
+        // WHAT THE CARD WILL NEED LATER, recorded now for the reason `applyExhaustion` is:
+        // a choice is made minutes after the rest, when only the card remains.
+        outcome.canForage = canForage;
+        outcome.items = {};
+        // "SOMETHING ELSE" IS OFFERED WHERE SOMEBODY WILL BE ASKED ANYWAY: a choice
+        // between provisions, a forage the player rolls, or going without. A table that
+        // forages automatically has said it does not want to be asked, so it is not.
+        outcome.canOther = !(canForage && !playerRolls)
+            && this._otherProvisions(actor, [...foodOptions, ...waterOptions]).length > 0;
 
-        const needsFood = wantFood && !foodItem;
-        const needsWater = wantWater && !waterItem;
+        // ONE PROVISION IS EATEN; TWO OR MORE ARE A CHOICE. A character with only rations
+        // has nothing to decide, and asking would be a click that changes nothing. With
+        // rations and cheese, which one goes is the player's call, so nothing is eaten
+        // until they make it.
+        const settle = async (need, options) => {
+            if (options.length === 1) {
+                await this._consume(options[0]);
+                outcome[need] = 'ate';
+                return false;
+            }
+            if (options.length > 1) {
+                outcome[need] = 'choose';
+                return false;
+            }
+            return true;
+        };
+        let needsFood = wantFood && await settle('food', foodOptions);
+        let needsWater = wantWater && await settle('water', waterOptions);
+
+        // NOTHING LISTED, FORAGING OFF, BUT SOMETHING ELSE IN THE PACK: ask rather than
+        // charge exhaustion at once. "But I have berries" is exactly this case, and once
+        // the level is applied the GM would have to take it back by hand. The choice
+        // offers going without, which is where the level is charged if it comes to that.
+        if (!canForage && outcome.canOther) {
+            if (needsFood) outcome.food = 'choose';
+            if (needsWater) outcome.water = 'choose';
+            needsFood = false;
+            needsWater = false;
+        }
 
         // ONE CHECK COVERS BOTH. A character searching a riverbank finds the water
         // and the berries in the same hour -- two rolls would be charging them twice
@@ -699,7 +729,7 @@ class RestManager {
                 if (needsFood) outcome.food = 'hungry';
                 if (needsWater) outcome.water = 'hungry';
                 if (applyExhaustion) outcome.exhaustion = 1;
-            } else if (getSettingSafely(MODULE.ID, 'restForagePlayerRolls', true)) {
+            } else if (playerRolls) {
                 // LET THEM ROLL IT. The check decides whether a character loses a level
                 // of exhaustion, and rolling it for them invisibly gave them no chance
                 // to spend inspiration or apply a bonus -- and produced a card reporting
@@ -803,20 +833,58 @@ class RestManager {
      * the PHB, the SRD and homebrew, which is the whole reason this is a list.
      */
     static _findProvision(actor, list) {
+        return this._listedProvisions(actor, list)[0] ?? null;
+    }
+
+    /**
+     * Every configured provision the character has, in list order: the options when
+     * there is a choice to make. Two of the same name (rations in the pack and in a
+     * saddlebag) are both returned, since they are separate stacks.
+     *
+     * Items in containers are included without asking: dnd5e keeps a container's
+     * contents as ordinary items on the actor (see architecture-rest.md).
+     */
+    static _listedProvisions(actor, list) {
         const names = String(list ?? '')
             .split(',')
             .map((n) => n.trim().toLowerCase())
             .filter(Boolean);
 
+        const found = [];
         for (const name of names) {
             // Availability asks the SAME question consuming answers -- an empty
             // waterskin has a quantity of one and nothing left in it, and the old
             // quantity-only test called that water.
-            const item = actor.items.find((i) =>
-                (i.name?.trim().toLowerCase() === name) && (this._remaining(i) > 0));
-            if (item) return item;
+            for (const item of actor?.items ?? []) {
+                if ((item.name?.trim().toLowerCase() === name) && (this._remaining(item) > 0) && !found.includes(item)) {
+                    found.push(item);
+                }
+            }
         }
-        return null;
+        return found;
+    }
+
+    /** The configured list for a need, as the setting holds it. */
+    static _listFor(need) {
+        return need === 'water'
+            ? getSettingSafely(MODULE.ID, 'restWaterItems', 'Waterskin, Water (Pint)')
+            : getSettingSafely(MODULE.ID, 'restFoodItems', 'Rations');
+    }
+
+    /** Item types a character may put forward as "something else": what could be eaten or drunk. */
+    static OTHER_TYPES = new Set(['consumable', 'loot', 'container']);
+
+    /**
+     * What a character could put forward that is not on either list. Weapons, armour,
+     * tools, spells and features are left out; anything the scan refused is not, since
+     * arguing for it is the point.
+     * @param {Actor} actor
+     * @param {Array<Item>} exclude - Items already offered as listed provisions
+     */
+    static _otherProvisions(actor, exclude = []) {
+        const skip = new Set(exclude.map((item) => item.id));
+        return [...(actor?.items ?? [])].filter((item) =>
+            this.OTHER_TYPES.has(item.type) && !skip.has(item.id) && (this._remaining(item) > 0));
     }
 
     /**
@@ -1098,12 +1166,15 @@ class RestManager {
         // Absent means yes, so cards written before this option existed keep behaving
         // as they did.
         const applyExhaustion = state.provisions?.applyExhaustion !== false;
-        const costsALevel = !success && applyExhaustion;
+        // AT MOST ONE LEVEL A NIGHT, however it was reached. A character who chose to go
+        // without water and then failed to forage for food has already paid the level.
+        const alreadyCharged = Number(state.provisions?.exhaustion) > 0;
+        const costsALevel = !success && applyExhaustion && !alreadyCharged;
 
         const provisions = { ...state.provisions, roll: { total, dc } };
         if (provisions.food === 'pending') provisions.food = verdict;
         if (provisions.water === 'pending') provisions.water = verdict;
-        provisions.exhaustion = costsALevel ? 1 : 0;
+        provisions.exhaustion = alreadyCharged ? Number(state.provisions.exhaustion) : (costsALevel ? 1 : 0);
 
         if (costsALevel) {
             const actor = await fromUuid(actorUuid).catch(() => null);
@@ -1111,6 +1182,270 @@ class RestManager {
         }
 
         await updateRestCard(message, provisions);
+    }
+
+    // ==============================================================
+    // ===== CHOOSING PROVISIONS ====================================
+    // ==============================================================
+
+    static PROVISION_GM_PROXY = 'restProvisionChosen';
+
+    /** Whether a need is still open to a choice: owed outright, or a forage the player may replace. */
+    static _isOpenNeed(provisions, need) {
+        const value = provisions?.[need];
+        return (value === 'choose') || ((value === 'pending') && provisions?.canOther === true);
+    }
+
+    /**
+     * Somebody pressed Choose Provisions. Runs on the clicking client.
+     *
+     * The options are read from the LIVE actor, not from the card: minutes have passed,
+     * and a ration traded away since should not be offered. A refused item stays out of
+     * this card's offers, so a player is not asked to propose it twice.
+     */
+    static async _onChooseProvisionsClicked(message) {
+        const state = message?.getFlag?.(MODULE.ID, 'rest');
+        const provisions = state?.provisions;
+        // Never silent: a button that does nothing reads as broken. This one can only
+        // fire on a card whose choice was settled after it was drawn.
+        const settled = () => {
+            postConsoleAndNotification(MODULE.NAME, 'Rest: Choose Provisions pressed on a settled card',
+                JSON.stringify({ food: provisions?.food, water: provisions?.water, canOther: provisions?.canOther }), false, false);
+            ui.notifications?.info('There is nothing left to choose on this card.');
+        };
+        if (!provisions || !isChoicePending(state)) return settled();
+
+        const actor = await fromUuid(state.actorUuid).catch(() => null);
+        if (!actor) {
+            ui.notifications?.warn('That character no longer exists.');
+            return;
+        }
+        if (!game.user?.isGM && !actor.isOwner) {
+            ui.notifications?.warn(`${actor.name} is not yours to choose for.`);
+            return;
+        }
+
+        const needs = ['food', 'water'].filter((need) => this._isOpenNeed(provisions, need));
+        if (!needs.length) return settled();
+
+        const esc = foundry.utils.escapeHTML;
+        const select = (need) => {
+            const listed = this._listedProvisions(actor, this._listFor(need));
+            const declined = new Set(provisions.declined?.[need] ?? []);
+            const other = this._otherProvisions(actor, listed)
+                .filter((item) => !declined.has(item.name.trim().toLowerCase()))
+                .sort((a, b) => a.name.localeCompare(b.name));
+            const count = (item) => {
+                const left = this._remaining(item);
+                return left > 1 ? ` (${left})` : '';
+            };
+            const option = (value, label, selected = false) =>
+                `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`;
+
+            // The default is what the card would otherwise do: the first listed provision
+            // for a choice, the roll for an owed forage.
+            const forageFirst = provisions[need] === 'pending';
+            const fallbacks = [
+                provisions.canForage ? option('forage', forageFirst ? 'Forage (roll on the card)' : 'Forage instead', forageFirst) : '',
+                option('without', need === 'water' ? 'Go without water' : 'Go without food')
+            ].join('');
+            const groups = [
+                listed.length
+                    ? `<optgroup label="${esc(need === 'water' ? 'Your water' : 'Your food')}">${listed.map((item, i) => option(`item:${item.id}`, `${item.name}${count(item)}`, !forageFirst && i === 0)).join('')}</optgroup>`
+                    : '',
+                other.length
+                    ? `<optgroup label="Something else (the GM decides)">${other.map((item) => option(`other:${item.id}`, `${item.name}${count(item)}`)).join('')}</optgroup>`
+                    : '',
+                `<optgroup label="Or">${fallbacks}</optgroup>`
+            ].join('');
+            return `
+                <div class="form-group">
+                    <label>${need === 'water' ? 'Drink' : 'Eat'}</label>
+                    <div class="form-fields"><select name="${need}">${groups}</select></div>
+                </div>`;
+        };
+
+        const { DialogAPI } = await import('./api-dialog.js');
+        const { action, value } = await DialogAPI.prompt({
+            title: `${actor.name}: Provisions`,
+            content: `<p>Choose what ${esc(actor.name)} eats and drinks tonight. Something not on the list goes to the GM to allow.</p>${needs.map(select).join('')}`,
+            submitLabel: 'Choose',
+            getValue: (root) => Object.fromEntries(needs.map((need) => [need, root.elements[need]?.value ?? null]))
+        });
+        if (action !== DialogAPI.ACTIONS.SUBMIT || !value) return;
+
+        const payload = { messageId: message.id, actorUuid: state.actorUuid, choices: value };
+
+        // A GM's own choice is its own approval: there is nobody else to ask.
+        if (game.user?.isGM) {
+            await this._applyProvisionChoice(payload, { approved: true });
+            return;
+        }
+
+        const socket = SocketManager.getSocket();
+        if (typeof socket?.executeAsGM !== 'function') {
+            ui.notifications?.warn('Your choice could not be sent: no GM is connected. Ask your GM to resolve it.');
+            return;
+        }
+        try {
+            await socket.executeAsGM(this.PROVISION_GM_PROXY, payload);
+        } catch (error) {
+            postConsoleAndNotification(MODULE.NAME, `Rest: Could not send ${actor.name}'s provisions to the GM`, error, false, false);
+            ui.notifications?.warn('Your choice could not be sent. Ask your GM to resolve it.');
+        }
+    }
+
+    /**
+     * Apply a provisions choice. Runs on the GM's client.
+     *
+     * A listed provision is eaten at once. Something else is eaten at once only when the
+     * GM chose it (`approved`); from a player it waits on the card as `awaiting` while
+     * the GM is asked. The question is NOT awaited here: this runs inside the player's
+     * socket call, and holding that open for as long as the GM takes to answer would
+     * leave their click hanging.
+     *
+     * @param {{messageId: string, actorUuid: string, choices: Record<string, string>}} payload
+     * @param {{approved?: boolean}} [options]
+     */
+    static async _applyProvisionChoice({ messageId, actorUuid, choices } = {}, { approved = false } = {}) {
+        if (!game.user?.isGM) return;
+
+        const message = game.messages?.get(messageId);
+        const state = message?.getFlag?.(MODULE.ID, 'rest');
+        if (!state?.provisions) return;
+        const actor = await fromUuid(actorUuid).catch(() => null);
+        if (!actor) return;
+
+        const provisions = {
+            ...state.provisions,
+            items: { ...(state.provisions.items ?? {}) },
+            awaiting: { ...(state.provisions.awaiting ?? {}) },
+            declinedLast: { ...(state.provisions.declinedLast ?? {}) }
+        };
+        const toAsk = [];
+
+        for (const need of ['food', 'water']) {
+            const choice = choices?.[need];
+            // A second arrival for the same need decides nothing.
+            if (!choice || !this._isOpenNeed(provisions, need)) continue;
+            delete provisions.declinedLast[need];
+
+            if (choice === 'forage') {
+                if (!provisions.canForage) continue;
+                provisions[need] = 'pending';
+                provisions.dc ??= this._forageDC();
+                continue;
+            }
+            if (choice === 'without') {
+                provisions[need] = 'hungry';
+                await this._chargeExhaustion(actor, provisions);
+                continue;
+            }
+
+            const itemId = String(choice).split(':')[1];
+            const item = actor.items.get(itemId);
+            // Gone or empty since the dialog opened: the need stays open to choose again.
+            if (!item || (this._remaining(item) <= 0)) continue;
+
+            // LISTED IS DECIDED HERE, from the settings, never taken from the payload.
+            const listed = this._listedProvisions(actor, this._listFor(need)).includes(item);
+            if (listed || approved) {
+                await this._consume(item);
+                provisions[need] = 'ate';
+                provisions.items[need] = item.name;
+                if (!listed) await this._acceptProvision(item.name, need);
+                continue;
+            }
+
+            provisions.awaiting[need] = { itemId: item.id, name: item.name, was: provisions[need] };
+            provisions[need] = 'awaiting';
+            toAsk.push({ need, item });
+        }
+
+        await updateRestCard(message, provisions);
+        for (const { need, item } of toAsk) void this._askToAllow(messageId, actor, need, item);
+    }
+
+    /**
+     * Ask the GM whether something off the list counts, and settle the card either way.
+     *
+     * Allowed: eaten, and added to the list so the next night needs no asking. Refused:
+     * the need goes back to what it was, the card says the GM said no, and the item is
+     * not offered again on this card. Closing the dialog is a refusal; a request with no
+     * answer would leave the card waiting for good.
+     */
+    static async _askToAllow(messageId, actor, need, item) {
+        const esc = foundry.utils.escapeHTML;
+        const kind = need === 'water' ? 'water' : 'food';
+        let allowed = false;
+        try {
+            const { DialogAPI } = await import('./api-dialog.js');
+            allowed = await DialogAPI.confirm({
+                title: 'Provisions',
+                content: `<p><strong>${esc(actor.name)}</strong> wants to ${need === 'water' ? 'drink' : 'eat'} <strong>${esc(item.name)}</strong> as ${kind}.</p>`
+                    + `<p>Allowing it uses one, and adds it to the ${need === 'water' ? 'Water' : 'Food'} Items list for future rests.</p>`,
+                confirmLabel: 'Allow',
+                confirmIcon: 'fa-solid fa-check',
+                cancelLabel: 'Deny',
+                cancelIcon: 'fa-solid fa-xmark',
+                defaultAction: 'confirm'
+            });
+        } catch (error) {
+            postConsoleAndNotification(MODULE.NAME, 'Rest: Could not ask the GM about a provision', error, false, false);
+        }
+        await this._settleRequest(messageId, actor, need, item, allowed);
+    }
+
+    /** Apply the GM's answer to a request. Separate from the dialog so it can be checked without one. */
+    static async _settleRequest(messageId, actor, need, item, allowed) {
+        // Read again: the card may have changed while the dialog was open.
+        const message = game.messages?.get(messageId);
+        const state = message?.getFlag?.(MODULE.ID, 'rest');
+        const asked = state?.provisions?.awaiting?.[need];
+        if (!state || (state.provisions[need] !== 'awaiting') || (asked?.itemId !== item.id)) return;
+
+        const provisions = {
+            ...state.provisions,
+            items: { ...(state.provisions.items ?? {}) },
+            awaiting: { ...(state.provisions.awaiting ?? {}) },
+            declined: { ...(state.provisions.declined ?? {}) },
+            declinedLast: { ...(state.provisions.declinedLast ?? {}) }
+        };
+        delete provisions.awaiting[need];
+
+        const live = actor.items.get(item.id);
+        if (allowed && live && (this._remaining(live) > 0)) {
+            await this._consume(live);
+            provisions[need] = 'ate';
+            provisions.items[need] = live.name;
+            await this._acceptProvision(live.name, need);
+        } else {
+            // Back to the question it came from: a choice, or a forage still to roll.
+            provisions[need] = asked.was === 'pending' ? 'pending' : 'choose';
+            const key = item.name.trim().toLowerCase();
+            provisions.declined[need] = [...new Set([...(provisions.declined[need] ?? []), key])];
+            provisions.declinedLast[need] = item.name;
+        }
+
+        await updateRestCard(message, provisions);
+    }
+
+    /** Add an allowed item to its list, through the same writer the Provisions tab uses. */
+    static async _acceptProvision(name, need) {
+        try {
+            const { acceptProvision } = await import('./utility-rest-provisions.js');
+            await acceptProvision(name, need === 'water' ? 'water' : 'food');
+        } catch (error) {
+            postConsoleAndNotification(MODULE.NAME, `Rest: Could not add ${name} to the provisions list`, error, false, false);
+        }
+    }
+
+    /** One level for going without, unless this night has already cost one or the rest waived it. */
+    static async _chargeExhaustion(actor, provisions) {
+        if (provisions.applyExhaustion === false) return;
+        if (Number(provisions.exhaustion) > 0) return;
+        provisions.exhaustion = 1;
+        await this._addExhaustion(actor, 1);
     }
 
     /** Remember a request so a late acceptance cannot advance the clock again. */

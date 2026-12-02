@@ -149,7 +149,7 @@ const cards = new Function(`${CARDS_PREAMBLE}\n${strip('scripts/cards-rest.js')}
     return { buildRestState, postRestCardFromState, updateRestCard, updateRestCardState, isForagePending,
              isRestPending, buildRecoveryRows, buildBeforeState, buildPartsFromState, buildStandingRows,
              buildForageParts, buildProvisionRows, buildHitDiceState, buildHitDiceParts,
-             readHitDicePools, postBeforeCard };`)();
+             readHitDicePools, postBeforeCard, isChoicePending, buildChoiceParts };`)();
 
 const REST_PREAMBLE = `
     const MODULE = { ID: 'coffee-pub-blacksmith', NAME: 'Blacksmith' };
@@ -159,7 +159,7 @@ const REST_PREAMBLE = `
     const ChatCardsAPI = globalThis.__ChatCardsAPI;
     const {
         buildRestState, postRestCardFromState, updateRestCard, updateRestCardState,
-        isForagePending, isRestPending
+        isForagePending, isRestPending, isChoicePending
     } = globalThis.__cards;
 
     // Delegated rather than captured, so a test can swap the socket AFTER a client is
@@ -1094,6 +1094,159 @@ check('A short rest never provisions, whatever was asked for.',
     `A short rest is an hour by the tea, not a day's rations.`);
 
 // ==================================================================
+// ===== 8c. CHOOSING PROVISIONS ====================================
+// ==================================================================
+//
+// One listed provision is eaten; two or more are the player's choice. Something off the
+// lists goes to the GM, and only the GM's own click skips that. A refusal sends the need
+// back to the question it came from, and a night costs at most one level however it is
+// reached.
+
+const pack = (entries) => {
+    const items = entries.map(([id, name, type, system]) => ({ ...makeItem(name, system), id, type }));
+    const actor = {
+        name: 'Packrat', uuid: 'Actor.Packrat',
+        system: { spells: {}, attributes: { exhaustion: 0 } },
+        items: Object.assign([...items], {
+            get: (id) => items.find((item) => item.id === id) ?? null,
+            find(fn) { return items.find(fn); }
+        }),
+        levels: []
+    };
+    actor.update = async (data) => { actor.levels.push(data['system.attributes.exhaustion']); };
+    world.actors.set(actor.uuid, actor);
+    return { actor, items };
+};
+
+world.settings.restFoodItems = 'Rations, Cheese';
+world.settings.restWaterItems = 'Waterskin';
+world.settings.restForagePlayerRolls = true;
+
+{
+    const { actor, items } = pack([
+        ['r', 'Rations', 'consumable', { quantity: 3 }],
+        ['w', 'Waterskin', 'consumable', { quantity: 1, uses: { spent: 0, max: 4, value: 4 } }]
+    ]);
+    const outcome = await gm._provision('long', actor, { trackFood: true, trackWater: true, forage: true, exhaustion: true });
+    check('One listed provision is eaten without asking.',
+        outcome.food === 'ate' && outcome.water === 'ate' && items[0].updates.length === 1,
+        JSON.stringify(outcome));
+}
+
+const twoFoods = () => pack([
+    ['r', 'Rations', 'consumable', { quantity: 3 }],
+    ['c', 'Cheese', 'loot', { quantity: 1 }],
+    ['b', 'Berries', 'loot', { quantity: 2 }],
+    ['w', 'Waterskin', 'consumable', { quantity: 1, uses: { spent: 0, max: 4, value: 4 } }]
+]);
+
+let choiceCard = null;
+const cardFor = (provisions) => {
+    const message = makeMessage(`choice-${Math.random()}`, { 'coffee-pub-blacksmith': { rest: { actorUuid: 'Actor.Packrat', provisions } } });
+    world.messages.set(message.id, message);
+    return message;
+};
+// The stubbed update records what was written; the real one stores it on the message.
+const lastWritten = (message) => {
+    const options = [...world.posted].reverse().find((entry) => entry.isUpdate && entry.message === message)?.options;
+    if (options?.flags?.rest) message.flags['coffee-pub-blacksmith'].rest = options.flags.rest;
+    return message.flags['coffee-pub-blacksmith'].rest.provisions;
+};
+
+{
+    const { actor, items } = twoFoods();
+    const outcome = await gm._provision('long', actor, { trackFood: true, trackWater: true, forage: true, exhaustion: true });
+    check('Two listed provisions are a choice, and nothing is eaten until it is made.',
+        outcome.food === 'choose' && items[0].updates.length === 0 && items[1].updates.length === 0,
+        JSON.stringify(outcome));
+    check('Water, with one option, is still drunk at once.', outcome.water === 'ate');
+    check('Something else is on offer when the pack holds it.', outcome.canOther === true);
+    check('The card offers the choice.',
+        cards.isChoicePending({ provisions: outcome })
+        && cards.buildChoiceParts({ provisions: outcome })[0]?.buttons?.[0]?.action === 'chooseProvisions');
+    choiceCard = outcome;
+
+    // A listed choice from a player is eaten: it needs nobody's permission.
+    const message = cardFor({ ...outcome });
+    await gm._applyProvisionChoice({ messageId: message.id, actorUuid: actor.uuid, choices: { food: 'item:c' } });
+    const after = lastWritten(message);
+    check('Choosing a listed provision eats that one.',
+        after.food === 'ate' && after.items?.food === 'Cheese' && items[1].updates.length === 1 && items[0].updates.length === 0,
+        JSON.stringify(after));
+}
+
+{
+    const { actor, items } = twoFoods();
+    const accepted = [];
+    const realAccept = gm._acceptProvision;
+    gm._acceptProvision = async (name, need) => { accepted.push([name, need]); };
+    const asked = [];
+    const realAsk = gm._askToAllow;
+    gm._askToAllow = async (...args) => { asked.push(args); };
+
+    const message = cardFor({ ...choiceCard });
+    await gm._applyProvisionChoice({ messageId: message.id, actorUuid: actor.uuid, choices: { food: 'other:b' } });
+    let state = lastWritten(message);
+    check('Something else from a PLAYER waits for the GM, and nothing is eaten.',
+        state.food === 'awaiting' && state.awaiting?.food?.itemId === 'b' && items[2].updates.length === 0 && asked.length === 1,
+        JSON.stringify(state));
+
+    await gm._settleRequest(message.id, actor, 'food', items[2], false);
+    state = lastWritten(message);
+    check('Refused: back to the choice, the card says so, and it is not offered again.',
+        state.food === 'choose' && state.declinedLast?.food === 'Berries' && state.declined?.food?.includes('berries')
+        && items[2].updates.length === 0 && accepted.length === 0,
+        JSON.stringify(state));
+
+    await gm._applyProvisionChoice({ messageId: message.id, actorUuid: actor.uuid, choices: { food: 'other:b' } });
+    lastWritten(message);
+    await gm._settleRequest(message.id, actor, 'food', items[2], true);
+    state = lastWritten(message);
+    check('Allowed: eaten, and added to that list.',
+        state.food === 'ate' && state.items?.food === 'Berries' && items[2].updates.length === 1
+        && accepted.length === 1 && accepted[0][0] === 'Berries' && accepted[0][1] === 'food',
+        JSON.stringify({ state, accepted }));
+
+    // The GM's own pick is its own approval.
+    const { actor: gmActor, items: gmItems } = twoFoods();
+    const gmMessage = cardFor({ ...choiceCard });
+    await gm._applyProvisionChoice({ messageId: gmMessage.id, actorUuid: gmActor.uuid, choices: { food: 'other:b' } }, { approved: true });
+    check('Something else chosen BY THE GM is eaten without asking.',
+        lastWritten(gmMessage).food === 'ate' && gmItems[2].updates.length === 1 && asked.length === 2,
+        `asked ${asked.length} time(s); the GM's pick must not raise a dialog`);
+
+    gm._acceptProvision = realAccept;
+    gm._askToAllow = realAsk;
+}
+
+{
+    // Going without, then failing the forage for the other need: one level, not two.
+    const { actor } = pack([['c', 'Cheese', 'loot', { quantity: 1 }], ['b', 'Berries', 'loot', { quantity: 1 }], ['r', 'Rations', 'consumable', { quantity: 1 }]]);
+    const message = cardFor({ food: 'choose', water: 'pending', canOther: true, canForage: true, applyExhaustion: true, exhaustion: 0, dc: 12 });
+    await gm._applyProvisionChoice({ messageId: message.id, actorUuid: actor.uuid, choices: { food: 'without' } });
+    let state = lastWritten(message);
+    check('Going without costs the level then.', state.food === 'hungry' && state.exhaustion === 1 && actor.levels.length === 1,
+        JSON.stringify({ state, levels: actor.levels }));
+    await gm._applyForage({ messageId: message.id, actorUuid: actor.uuid, total: 3, dc: 12 });
+    state = lastWritten(message);
+    check('A failed forage afterwards does not charge a second.',
+        state.water === 'hungry' && state.exhaustion === 1 && actor.levels.length === 1,
+        JSON.stringify({ state, levels: actor.levels }));
+}
+
+{
+    // Foraging off, nothing listed, but something in the pack: asked, not charged.
+    const { actor } = pack([['b', 'Berries', 'loot', { quantity: 2 }]]);
+    const outcome = await gm._provision('long', actor, { trackFood: true, trackWater: true, forage: false, exhaustion: true });
+    check('Forage off with something else in the pack: a choice, and no level yet.',
+        outcome.food === 'choose' && outcome.water === 'choose' && actor.levels.length === 0,
+        JSON.stringify(outcome));
+}
+
+world.settings.restFoodItems = 'Rations';
+world.settings.restWaterItems = 'Waterskin';
+
+// ==================================================================
 // ===== 9. THE WINDOW MUST NOT OVERRIDE THE SYSTEM'S DEFAULTS ======
 // ==================================================================
 //
@@ -1321,9 +1474,9 @@ const sectionOrder = [...windowSrc.matchAll(/<div class="blacksmith-tool-section
 
 check(
     'The sections are stacked in the order the author chose.',
-    JSON.stringify(sectionOrder) === JSON.stringify(['rest', 'rest', 'new-day', 'provisions', 'hitpoints', 'shortrest', 'utilities']),
+    JSON.stringify(sectionOrder) === JSON.stringify(['rest', 'rest', 'new-day', 'provisions', 'hitpoints', 'shortrest', 'provision-list']),
     `Got ${JSON.stringify(sectionOrder)}. Expected the rest toggle, the roster, New Day, Provisions, then ` +
-    `the Hit Points / Hit Dice pair, then the Utilities tab's section. (The first two are both unmodified groups.)`
+    `the Hit Points / Hit Dice pair, then the Provisions tab's list. (The first two are both unmodified groups.)`
 );
 
 check(

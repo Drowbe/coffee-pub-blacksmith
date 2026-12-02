@@ -200,7 +200,10 @@ export function buildProvisionRows(provisions) {
         hungry:  { trailingIcon: 'fa-solid fa-xmark', tone: 'negative' },
         // NOT AN OUTCOME, so not a tick or a cross -- either would claim the question
         // is settled while the button below is still waiting to be pressed.
-        pending: { trailingIcon: 'fa-solid fa-hourglass-half', tone: 'pending' }
+        pending: { trailingIcon: 'fa-solid fa-hourglass-half', tone: 'pending' },
+        // The same for a choice not yet made, and for one waiting on the GM.
+        choose: { trailingIcon: 'fa-solid fa-hourglass-half', tone: 'pending' },
+        awaiting: { trailingIcon: 'fa-solid fa-hourglass-half', tone: 'pending' }
     };
 
     // The one state that still needs words: rare, and a mark cannot say why.
@@ -223,8 +226,26 @@ export function buildProvisionRows(provisions) {
     // implying two were lost.
     let exhaustionUnclaimed = provisions.exhaustion > 0;
 
-    const detail = (verdict) => {
+    const detail = (verdict, need) => {
         const parts = [];
+
+        // WHAT THEY ATE, once there was a choice to make or a request the GM allowed. A
+        // character with one provision still says nothing: there was nothing to choose.
+        const item = provisions.items?.[need];
+        if ((verdict === 'ate') && item) parts.push(item);
+
+        // A choice still owed, or out with the GM. A refusal says so on the row the
+        // player is about to choose again from, which is where they will look.
+        if (verdict === 'choose') {
+            const declined = provisions.declinedLast?.[need];
+            parts.push(declined
+                ? `The GM said no to ${declined}`
+                : (need === 'water' ? 'Choose what to drink' : 'Choose what to eat'));
+        }
+        if (verdict === 'awaiting') {
+            const asked = provisions.awaiting?.[need]?.name;
+            parts.push(asked ? `Asked the GM about ${asked}` : 'Asked the GM');
+        }
 
         // A card reporting "went without" with no dice anywhere reads as a broken
         // button rather than a failed check, which is how it read the first time out.
@@ -241,10 +262,10 @@ export function buildProvisionRows(provisions) {
 
     const rows = [];
     if (provisions.food) {
-        rows.push({ label: 'Food', sublabel: detail(provisions.food), ...mark(provisions.food) });
+        rows.push({ label: 'Food', sublabel: detail(provisions.food, 'food'), ...mark(provisions.food) });
     }
     if (provisions.water) {
-        rows.push({ label: 'Water', sublabel: detail(provisions.water), ...mark(provisions.water) });
+        rows.push({ label: 'Water', sublabel: detail(provisions.water, 'water'), ...mark(provisions.water) });
     }
 
     return rows;
@@ -616,6 +637,10 @@ export function buildPartsFromState(state) {
     // button is decided when it is pressed, not here -- the card is one baked string
     // delivered to everybody, so hiding it per-viewer at compose time would hide it
     // for the wrong people.
+    // THE CHOICE COMES BEFORE THE CHECK. Picking something to eat can make the roll
+    // unnecessary, and "Forage instead" is one of the choices.
+    parts.push(...buildChoiceParts(state));
+
     const forage = buildForageParts(state);
     parts.push(...forage);
 
@@ -749,6 +774,40 @@ export function buildForageParts(state) {
     });
 
     return parts;
+}
+
+/**
+ * The button that opens the provisions choice, while one is owed.
+ *
+ * Two cases share it. A character carrying two or more listed provisions chooses which
+ * (`choose`). A character carrying none, who could forage, may instead put something
+ * else forward for the GM to allow (`pending` with `canOther`): "but I have berries".
+ * The second is labelled for what it is, because the Forage button beside it is the
+ * other answer to the same question.
+ *
+ * @returns {Array<object>} Card parts, empty when nothing is owed.
+ */
+export function buildChoiceParts(state) {
+    if (!isChoicePending(state)) return [];
+    const provisions = state.provisions;
+    const choosing = (provisions.food === 'choose') || (provisions.water === 'choose');
+    return [{
+        part: 'actions',
+        buttons: [{
+            moduleId: MODULE.ID,
+            action: 'chooseProvisions',
+            label: choosing ? 'Choose Provisions' : 'Eat or Drink Something Else',
+            icon: 'fa-solid fa-utensils'
+        }]
+    }];
+}
+
+/** Whether this card is still waiting on a provisions choice. */
+export function isChoicePending(state) {
+    const provisions = state?.provisions;
+    if (!provisions) return false;
+    if ((provisions.food === 'choose') || (provisions.water === 'choose')) return true;
+    return provisions.canOther === true && ((provisions.food === 'pending') || (provisions.water === 'pending'));
 }
 
 /** Whether this card is still waiting on a foraging check. */

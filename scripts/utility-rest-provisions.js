@@ -97,6 +97,17 @@ export function classifyProvision(item) {
 }
 
 /**
+ * Whether the item's NAME says food or drink, as opposed to only dnd5e's Food subtype.
+ * The subtype is applied generously by content (whole herb compendiums carry it), so the
+ * scan offers a subtype-only match unticked and a named one ticked.
+ * @param {Item} item
+ * @returns {boolean}
+ */
+function namedAsProvision(item) {
+    return words(item?.name).some((word) => DRINK_WORDS.has(word) || FOOD_WORDS.has(word));
+}
+
+/**
  * Scan the party's inventories and sort what looks like food or drink against the lists.
  *
  * The party is `api.party.resting()`, the same roster the rest window offers, so a
@@ -119,6 +130,8 @@ export function classifyProvision(item) {
  * @property {string|null} img
  * @property {Array<{uuid: string, name: string, count: number}>} carriers
  * @property {boolean} listable - False when the name holds a comma, which the list cannot
+ * @property {boolean} suggested - The name says food or drink. False when only dnd5e's Food
+ *   subtype matched, so the window offers the row unticked.
  */
 export function scanProvisions() {
     const actors = PartyAPI.resting();
@@ -129,7 +142,7 @@ export function scanProvisions() {
     const rows = new Map();
     const row = (name, kind, img = null) => {
         const key = provisionKey(name);
-        if (!rows.has(key)) rows.set(key, { key, name: name.trim(), kind, img, carriers: [], listable: !name.includes(',') });
+        if (!rows.has(key)) rows.set(key, { key, name: name.trim(), kind, img, carriers: [], listable: !name.includes(','), suggested: true });
         const entry = rows.get(key);
         if (!entry.img && img) entry.img = img;
         return entry;
@@ -145,7 +158,9 @@ export function scanProvisions() {
             const key = provisionKey(item.name);
             const kind = listed.has(key) ? rows.get(key).kind : classifyProvision(item);
             if (!kind) continue;
+            const fresh = !rows.has(key);
             const entry = row(item.name, kind, item.img ?? null);
+            if (fresh && !listed.has(key)) entry.suggested = namedAsProvision(item);
             const count = RestManager._remaining(item);
             const carrier = entry.carriers.find((c) => c.uuid === actor.uuid);
             if (carrier) carrier.count += count;
@@ -155,12 +170,50 @@ export function scanProvisions() {
 
     const all = [...rows.values()];
     const byName = (a, b) => a.name.localeCompare(b.name);
+    // Ticked suggestions first, so thirty subtype-only herbs do not bury the cheese.
+    const suggestedFirst = (a, b) => (b.suggested - a.suggested) || byName(a, b);
     return {
         current: all.filter((r) => listed.has(r.key)),
-        found: all.filter((r) => !listed.has(r.key) && !ignoredKeys.has(r.key)).sort(byName),
+        found: all.filter((r) => !listed.has(r.key) && !ignoredKeys.has(r.key)).sort(suggestedFirst),
         ignored: all.filter((r) => !listed.has(r.key) && ignoredKeys.has(r.key)).sort(byName),
         scanned: actors.length
     };
+}
+
+/**
+ * Add one item to one list: what a GM allowing a player's "but I have berries" does.
+ *
+ * Only that list is touched. `saveProvisions` would take a name off the OTHER list when
+ * its kind differs, which is right for the Provisions tab, where the GM sees both lists,
+ * and wrong here, where cheese allowed as food says nothing about whether it is water.
+ *
+ * @param {string} name
+ * @param {'food'|'water'} kind
+ * @returns {Promise<boolean>} whether the lists were written
+ */
+export async function acceptProvision(name, kind) {
+    const clean = String(name ?? '').trim();
+    // A comma would split the name in two on the next read.
+    if (!clean || clean.includes(',')) return false;
+    const key = provisionKey(clean);
+    const [setting, fallback] = kind === 'water'
+        ? [WATER_SETTING, 'Waterskin, Water (Pint)']
+        : [FOOD_SETTING, 'Rations'];
+
+    const list = readList(setting, fallback);
+    const ignored = (getSettingSafely(MODULE.ID, IGNORED_SETTING, []) ?? []).map(provisionKey);
+    try {
+        if (!list.some((entry) => provisionKey(entry) === key)) {
+            await game.settings.set(MODULE.ID, setting, [...list, clean].join(', '));
+        }
+        if (ignored.includes(key)) {
+            await game.settings.set(MODULE.ID, IGNORED_SETTING, ignored.filter((entry) => entry !== key));
+        }
+    } catch (error) {
+        postConsoleAndNotification(MODULE.NAME, `Rest: Could not add ${clean} to the provisions list`, error, false, false);
+        return false;
+    }
+    return true;
 }
 
 /**

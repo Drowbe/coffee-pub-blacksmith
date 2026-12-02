@@ -195,3 +195,12 @@ Shipped unverified. Needs a world that still has pins carrying `coffee-pub-squir
 - **After a GM loads with the updated Librarian.** The console says "Took over N pins that Squire made", the same count now reads `coffee-pub-librarian`, and Librarian's codex and quest panels show their pins as placed. Double-clicking a codex pin opens the codex panel.
 - **Second load.** Nothing is moved and no message appears.
 - **Notes.** The 8 note pins now read `coffee-pub-blacksmith|note` in the same table, read Linked in Manage Pin Links, and double-clicking one opens its note. Journal pins are untouched.
+
+## Live-verify `api.gmRequest.askUser` (2026-12-02)
+
+Needs a GM client and a player client. Paste in the **player's** console first, then the GM's.
+
+1. Player: `game.modules.get('coffee-pub-blacksmith').api.gmRequest.registerUserOp({ op: 'coffee-pub-blacksmith.probe', handler: async (p, gm, ctx) => ({ ok: true, answer: await foundry.applications.api.DialogV2.confirm({ window: { title: 'Probe' }, content: `${gm.name} asks: ${p.q}` }), timeout: ctx.timeout }) })`
+2. GM: `await game.modules.get('coffee-pub-blacksmith').api.gmRequest.askUser(game.users.getName('<player>'), 'coffee-pub-blacksmith.probe', { q: 'Yes?' })`. The dialog shows on the player's screen naming the GM; clicking Yes resolves `{ ok: true, answer: true, timeout: 60000 }` on the GM.
+3. Repeat step 2 and close the player's browser tab instead of answering. The GM's call resolves `{ ok: false, code: 'USER_NOT_ACTIVE' }` within a second or two, not after 60 seconds.
+4. Player (after reconnecting and repeating step 1): `await game.modules.get('coffee-pub-blacksmith').api.gmRequest.askUser(game.user, 'coffee-pub-blacksmith.probe', {})` returns `NOT_GM`. A player forging the query directly, `await game.users.activeGM.query('coffee-pub-blacksmith.gmRequest', { channel: 'user', op: 'coffee-pub-blacksmith.probe', payload: {} })`, is refused by the receiving client with `NOT_GM` before any handler runs.
