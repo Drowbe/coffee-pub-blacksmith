@@ -366,8 +366,17 @@ Save writes the verdicts back:
 
 - **Order is kept.** Kept names stay where they were; accepted names go after them. An item switched from
   food to water leaves the food list and goes to the end of the water list.
-- **A refusal is remembered** in `restProvisionIgnored` (hidden, `world`, lower-cased names), so an item is
-  not offered as new on every scan. An accepted item comes off it, so changing your mind works both ways.
+- **A refusal is remembered** in `restProvisionIgnored` (hidden, `world`), so an item is not offered as new
+  on every scan. An accepted item comes off it, so changing your mind works both ways. Names keep their
+  spelling (an older entry may be a bare lower-cased key, and still matches), and **every refusal is shown under Ignored,
+  carried or not**: otherwise a name refused while somebody had it could come back only through the settings
+  once the party had sold the last one. A refusal nobody carries takes its kind from its name.
+- **Automatic or ask first.** Each kept row carries a toggle (bolt or hand). Ask-first names go on
+  `restProvisionAsk` (hidden, `world`); every other listed name is automatic. Current rows show what is
+  stored; New and Ignored rows start as ask first, since a find from the packs is more often the rare herb
+  than the ration. A refused name comes off the ask list too, since it is no longer listed.
+- **The feather opens the item**: one carried copy (`itemUuid` on the scan row). A row nobody carries has
+  no item, so its feather is disabled.
 - **A name with a comma cannot be listed**, since the list is comma-separated. Its row is shown, disabled, so
   the GM knows it was found.
 
@@ -402,8 +411,13 @@ radio wired through `data-action` has the same problem.
 
 ## Choosing what to eat
 
-One listed provision is eaten without asking. Two or more are the player's choice, and nothing is eaten
-until it is made: the need is recorded as `choose`, and the card carries a **Choose Provisions** button. A
+**An automatic provision is eaten without asking; one that asks first is the player's choice.** The first
+automatic name the character carries, in list order, is eaten, even beside an ask-first one, which is kept.
+With only ask-first provisions, even one, nothing is eaten until the player chooses: the need is recorded as
+`choose`, and the card carries a **Choose Provisions** button. An empty `restProvisionAsk` makes everything
+automatic, which is how a world behaves until the GM marks something, so an upgrade changes nothing a table
+relied on except that two listed provisions no longer ask (the first is eaten). A rare herb may be worth more
+to the player than a night's food, which is the whole point of asking. A
 need with nothing listed that would be foraged (`pending`) is also open to a choice when the character
 carries anything else (`canOther`), which is the "but I have berries" case; its button reads **Eat or Drink
 Something Else**, beside the Forage button.
@@ -432,9 +446,13 @@ takes to answer.
 
 `_settleRequest` applies the answer after re-reading the card, since it may have changed meanwhile. Allowed:
 one is used and the name goes onto that list through `acceptProvision`, which touches only that list (the
-tab's `saveProvisions` would also take a name off the other list, which is right there and wrong here).
+tab's `saveProvisions` would also take a name off the other list, which is right there and wrong here). It
+goes on as **ask first**: the player argued for it, so on later nights it is offered, not taken. The item in
+the GM's dialog is core's content link (`Item#toAnchor` with a feather icon), so the GM can open it first.
 Denied, or the dialog closed: the need goes back to what it was (`choose` or `pending`), `declinedLast` puts
-the refusal on the row, and `declined` keeps the item out of this card's offers.
+the refusal on the row, and `declined` keeps the item out of this card's offers. The character's connected
+non-GM owners are also told in a notification (`PROVISION_DENIED_NOTICE`, broadcast and filtered on arrival
+by `userIds`), since the card may be well up the chat by the time the GM answers.
 
 **With foraging off, something else in the pack defers the level.** A character with nothing listed used to
 be charged exhaustion inside `_provision`. If they carry something else they are now asked, and Go without

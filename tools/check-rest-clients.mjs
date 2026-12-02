@@ -184,7 +184,8 @@ globalThis.__SocketManager = {
     isSocketReady: true,
     getSocket: () => ({
         register: (name, fn) => { (globalThis.__registered ??= new Map()).set(name, fn); },
-        executeAsGM: async (name, payload) => { world.sent.push({ name, payload }); }
+        executeAsGM: async (name, payload) => { world.sent.push({ name, payload }); },
+        executeForOthers: async (name, payload) => { world.sent.push({ name, payload, broadcast: true }); }
     })
 };
 
@@ -1097,8 +1098,9 @@ check('A short rest never provisions, whatever was asked for.',
 // ===== 8c. CHOOSING PROVISIONS ====================================
 // ==================================================================
 //
-// One listed provision is eaten; two or more are the player's choice. Something off the
-// lists goes to the GM, and only the GM's own click skips that. A refusal sends the need
+// An automatic provision is eaten; one that asks first (`restProvisionAsk`) is the player's
+// choice, even alone, and an automatic one beside it is eaten without asking. Something off
+// the lists goes to the GM, and only the GM's own click skips that. A refusal sends the need
 // back to the question it came from, and a night costs at most one level however it is
 // reached.
 
@@ -1128,7 +1130,7 @@ world.settings.restForagePlayerRolls = true;
         ['w', 'Waterskin', 'consumable', { quantity: 1, uses: { spent: 0, max: 4, value: 4 } }]
     ]);
     const outcome = await gm._provision('long', actor, { trackFood: true, trackWater: true, forage: true, exhaustion: true });
-    check('One listed provision is eaten without asking.',
+    check('An automatic provision is eaten without asking.',
         outcome.food === 'ate' && outcome.water === 'ate' && items[0].updates.length === 1,
         JSON.stringify(outcome));
 }
@@ -1139,6 +1141,33 @@ const twoFoods = () => pack([
     ['b', 'Berries', 'loot', { quantity: 2 }],
     ['w', 'Waterskin', 'consumable', { quantity: 1, uses: { spent: 0, max: 4, value: 4 } }]
 ]);
+
+{
+    // With nothing marked, everything listed is automatic: the first in list order is eaten.
+    const { actor, items } = twoFoods();
+    const outcome = await gm._provision('long', actor, { trackFood: true, trackWater: true, forage: true, exhaustion: true });
+    check('With nothing asking first, two listed provisions are not a question.',
+        outcome.food === 'ate' && items[1].updates.length === 0, JSON.stringify(outcome));
+}
+
+world.settings.restProvisionAsk = ['Cheese'];
+{
+    const { actor, items } = twoFoods();
+    const outcome = await gm._provision('long', actor, { trackFood: true, trackWater: true, forage: true, exhaustion: true });
+    check('An automatic provision is eaten even beside one that asks first, and that one is kept.',
+        outcome.food === 'ate' && items[0].updates.length === 1 && items[1].updates.length === 0,
+        JSON.stringify(outcome));
+}
+{
+    const { actor, items } = pack([['c', 'Cheese', 'loot', { quantity: 1 }]]);
+    const outcome = await gm._provision('long', actor, { trackFood: true, trackWater: false, forage: true, exhaustion: true });
+    check('A provision that asks first is a choice even when it is the only one.',
+        outcome.food === 'choose' && items[0].updates.length === 0 && actor.levels.length === 0,
+        JSON.stringify(outcome));
+}
+
+// The rest of this section: both foods ask first, so having both is a choice.
+world.settings.restProvisionAsk = ['Rations', 'Cheese'];
 
 let choiceCard = null;
 const cardFor = (provisions) => {
@@ -1191,8 +1220,28 @@ const lastWritten = (message) => {
         state.food === 'awaiting' && state.awaiting?.food?.itemId === 'b' && items[2].updates.length === 0 && asked.length === 1,
         JSON.stringify(state));
 
+    // The players who own the character are told, and nobody else.
+    const realUsers = globalThis.game.users;
+    globalThis.game.users = { contents: [
+        { id: 'owner', active: true, isGM: false },
+        { id: 'stranger', active: true, isGM: false },
+        { id: 'theGM', active: true, isGM: true }
+    ] };
+    actor.testUserPermission = (user) => user.id !== 'stranger';
+    const broadcasts = [];
+    const realSockets = globalThis.__SocketManager;
+    globalThis.__SocketManager = {
+        isSocketReady: true,
+        getSocket: () => ({ executeForOthers: async (name, payload) => { broadcasts.push({ name, payload }); } })
+    };
     await gm._settleRequest(message.id, actor, 'food', items[2], false);
     state = lastWritten(message);
+    const notice = broadcasts.find((entry) => entry.name === gm.PROVISION_DENIED_NOTICE);
+    check("Refused: the character's player is told, and no one else is named.",
+        notice?.payload?.userIds?.join() === 'owner' && /said no to Berries/.test(notice?.payload?.text ?? ''),
+        JSON.stringify(notice ?? null));
+    globalThis.__SocketManager = realSockets;
+    globalThis.game.users = realUsers;
     check('Refused: back to the choice, the card says so, and it is not offered again.',
         state.food === 'choose' && state.declinedLast?.food === 'Berries' && state.declined?.food?.includes('berries')
         && items[2].updates.length === 0 && accepted.length === 0,
@@ -1243,6 +1292,7 @@ const lastWritten = (message) => {
         JSON.stringify(outcome));
 }
 
+world.settings.restProvisionAsk = [];
 world.settings.restFoodItems = 'Rations';
 world.settings.restWaterItems = 'Waterskin';
 

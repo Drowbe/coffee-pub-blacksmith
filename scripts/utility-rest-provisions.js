@@ -14,7 +14,12 @@
 //
 // A REFUSAL IS REMEMBERED. An item the GM unchecks goes on `restProvisionIgnored`, so
 // "Potion-flavoured Candy" is not offered as new on every scan. It still appears, in its
-// own section and unchecked, so the GM can change their mind.
+// own section and unchecked, carried or not, so the GM can change their mind.
+//
+// AUTOMATIC OR ASK FIRST. A listed name on `restProvisionAsk` is used only when the player
+// chooses it (a rare herb they may rather keep, and forage instead); every other listed
+// name is eaten without asking. Empty means all automatic, which is how the rest behaved
+// before the distinction existed.
 //
 // Matching follows the rest's own rule: the trimmed, lower-cased name. Two items called
 // "Rations" on two characters are one provision, and the list holds the name, not the item.
@@ -27,6 +32,13 @@ import { RestManager } from './manager-rest.js';
 const FOOD_SETTING = 'restFoodItems';
 const WATER_SETTING = 'restWaterItems';
 const IGNORED_SETTING = 'restProvisionIgnored';
+const ASK_SETTING = 'restProvisionAsk';
+
+/** A stored name list (ignored, ask-first). Older entries are bare keys; newer ones keep the spelling. */
+function readNames(key) {
+    const value = getSettingSafely(MODULE.ID, key, []);
+    return (Array.isArray(value) ? value : []).map((name) => String(name ?? '').trim()).filter(Boolean);
+}
 
 // Whole words, matched against the item's name split on anything that is not a letter.
 // Plurals are listed rather than stemmed: "nut" must not match "nutmeg", and a stemmer
@@ -132,17 +144,28 @@ function namedAsProvision(item) {
  * @property {boolean} listable - False when the name holds a comma, which the list cannot
  * @property {boolean} suggested - The name says food or drink. False when only dnd5e's Food
  *   subtype matched, so the window offers the row unticked.
+ * @property {boolean} auto - Eaten without asking. True for a listed name not on the ask-first
+ *   list; false for anything not yet listed, so a find is asked about until the GM says otherwise.
+ * @property {string|null} itemUuid - One carried copy, for the window to open. Null when nobody
+ *   carries it.
  */
 export function scanProvisions() {
     const actors = PartyAPI.resting();
     const food = readList(FOOD_SETTING, 'Rations');
     const water = readList(WATER_SETTING, 'Waterskin, Water (Pint)');
-    const ignoredKeys = new Set((getSettingSafely(MODULE.ID, IGNORED_SETTING, []) ?? []).map(provisionKey));
+    const ignoredNames = readNames(IGNORED_SETTING);
+    const ignoredKeys = new Set(ignoredNames.map(provisionKey));
+    const askKeys = new Set(readNames(ASK_SETTING).map(provisionKey));
 
     const rows = new Map();
     const row = (name, kind, img = null) => {
         const key = provisionKey(name);
-        if (!rows.has(key)) rows.set(key, { key, name: name.trim(), kind, img, carriers: [], listable: !name.includes(','), suggested: true });
+        if (!rows.has(key)) {
+            rows.set(key, {
+                key, name: name.trim(), kind, img, carriers: [], listable: !name.includes(','),
+                suggested: true, auto: false, itemUuid: null
+            });
+        }
         const entry = rows.get(key);
         if (!entry.img && img) entry.img = img;
         return entry;
@@ -152,6 +175,7 @@ export function scanProvisions() {
     for (const name of food) row(name, 'food');
     for (const name of water) if (!rows.has(provisionKey(name))) row(name, 'water');
     const listed = new Set(rows.keys());
+    for (const entry of rows.values()) entry.auto = !askKeys.has(entry.key);
 
     for (const actor of actors) {
         for (const item of actor.items ?? []) {
@@ -161,11 +185,22 @@ export function scanProvisions() {
             const fresh = !rows.has(key);
             const entry = row(item.name, kind, item.img ?? null);
             if (fresh && !listed.has(key)) entry.suggested = namedAsProvision(item);
+            entry.itemUuid ??= item.uuid ?? null;
             const count = RestManager._remaining(item);
             const carrier = entry.carriers.find((c) => c.uuid === actor.uuid);
             if (carrier) carrier.count += count;
             else entry.carriers.push({ uuid: actor.uuid, name: actor.name, count });
         }
+    }
+
+    // EVERY REFUSAL IS SHOWN, carried or not. Otherwise a name refused while somebody had it
+    // could only come back by typing it into the settings once the party had sold the last
+    // one. Not carried, there is no item to read a kind from, so the name decides.
+    for (const name of ignoredNames) {
+        const key = provisionKey(name);
+        if (rows.has(key)) continue;
+        const drink = words(name).some((word) => DRINK_WORDS.has(word));
+        row(name, drink ? 'water' : 'food');
     }
 
     const all = [...rows.values()];
@@ -201,13 +236,19 @@ export async function acceptProvision(name, kind) {
         : [FOOD_SETTING, 'Rations'];
 
     const list = readList(setting, fallback);
-    const ignored = (getSettingSafely(MODULE.ID, IGNORED_SETTING, []) ?? []).map(provisionKey);
+    const ignored = readNames(IGNORED_SETTING);
+    const ask = readNames(ASK_SETTING);
     try {
         if (!list.some((entry) => provisionKey(entry) === key)) {
             await game.settings.set(MODULE.ID, setting, [...list, clean].join(', '));
+            // ASK FIRST, because the player argued for it: something allowed once is now an
+            // option on later nights, not a thing taken from their pack without asking.
+            if (!ask.some((entry) => provisionKey(entry) === key)) {
+                await game.settings.set(MODULE.ID, ASK_SETTING, [...ask, clean]);
+            }
         }
-        if (ignored.includes(key)) {
-            await game.settings.set(MODULE.ID, IGNORED_SETTING, ignored.filter((entry) => entry !== key));
+        if (ignored.some((entry) => provisionKey(entry) === key)) {
+            await game.settings.set(MODULE.ID, IGNORED_SETTING, ignored.filter((entry) => provisionKey(entry) !== key));
         }
     } catch (error) {
         postConsoleAndNotification(MODULE.NAME, `Rest: Could not add ${clean} to the provisions list`, error, false, false);
@@ -226,7 +267,11 @@ export async function acceptProvision(name, kind) {
  * A refused item goes on the ignore list, and an accepted one comes off it, so an item
  * once refused and later accepted is not refused twice.
  *
- * @param {Array<{key: string, name: string, kind: 'food'|'water', keep: boolean}>} decisions
+ * A kept item is automatic or asks first (`auto`); a refused one is neither, since it is no
+ * longer listed. Names are stored with their spelling, so the Ignored group can show a
+ * refusal nobody carries any more.
+ *
+ * @param {Array<{key: string, name: string, kind: 'food'|'water', keep: boolean, auto: boolean}>} decisions
  */
 export async function saveProvisions(decisions) {
     const decided = new Map(decisions.map((d) => [d.key, d]));
@@ -245,16 +290,23 @@ export async function saveProvisions(decisions) {
     const food = build(FOOD_SETTING, 'Rations', 'food');
     const water = build(WATER_SETTING, 'Waterskin, Water (Pint)', 'water');
 
-    const ignored = new Set((getSettingSafely(MODULE.ID, IGNORED_SETTING, []) ?? []).map(provisionKey));
+    // key -> stored name. An older bare key is replaced by the spelling when it is decided again.
+    const named = (key) => new Map(readNames(key).map((name) => [provisionKey(name), name]));
+    const ignored = named(IGNORED_SETTING);
+    const ask = named(ASK_SETTING);
     for (const d of decisions) {
         if (d.keep) ignored.delete(d.key);
-        else ignored.add(d.key);
+        else ignored.set(d.key, d.name);
+        if (d.keep && !d.auto) ask.set(d.key, d.name);
+        else ask.delete(d.key);
     }
+    const sorted = (map) => [...map.values()].sort((a, b) => a.localeCompare(b));
 
     try {
         await game.settings.set(MODULE.ID, FOOD_SETTING, food.join(', '));
         await game.settings.set(MODULE.ID, WATER_SETTING, water.join(', '));
-        await game.settings.set(MODULE.ID, IGNORED_SETTING, [...ignored].sort());
+        await game.settings.set(MODULE.ID, IGNORED_SETTING, sorted(ignored));
+        await game.settings.set(MODULE.ID, ASK_SETTING, sorted(ask));
     } catch (error) {
         postConsoleAndNotification(MODULE.NAME, 'Rest: Could not save the provisions list', error, false, true);
         return null;

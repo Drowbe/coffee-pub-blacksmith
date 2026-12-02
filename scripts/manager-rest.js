@@ -222,6 +222,8 @@ class RestManager {
             // player, so anything off the lists goes to the GM to allow; only a GM's own
             // click, which never reaches the socket, may skip that.
             socket.register(this.PROVISION_GM_PROXY, (payload) => this._applyProvisionChoice(payload));
+            // The other direction: the GM telling a character's players their request was refused.
+            socket.register(this.PROVISION_DENIED_NOTICE, (payload) => this._showDenied(payload));
             socket.register(this.HIT_DIE_GM_PROXY, (payload) => this._applyHitDie(payload));
 
             postConsoleAndNotification(MODULE.NAME, "Rest: GM proxies registered", "", true, false);
@@ -685,17 +687,20 @@ class RestManager {
         outcome.canOther = !(canForage && !playerRolls)
             && this._otherProvisions(actor, [...foodOptions, ...waterOptions]).length > 0;
 
-        // ONE PROVISION IS EATEN; TWO OR MORE ARE A CHOICE. A character with only rations
-        // has nothing to decide, and asking would be a click that changes nothing. With
-        // rations and cheese, which one goes is the player's call, so nothing is eaten
-        // until they make it.
+        // AN AUTOMATIC PROVISION IS EATEN; ONE THAT ASKS FIRST IS A CHOICE. The GM marks each
+        // listed name in the Provisions tab: rations are simply eaten, the first in list
+        // order, while a rare herb is the player's to spend or keep (and forage instead).
+        // So a character with rations eats them without a click, even beside the herb, and
+        // one with only the herb is asked.
+        const askFirst = this._askFirst();
         const settle = async (need, options) => {
-            if (options.length === 1) {
-                await this._consume(options[0]);
+            const automatic = options.find((item) => !askFirst.has(item.name.trim().toLowerCase()));
+            if (automatic) {
+                await this._consume(automatic);
                 outcome[need] = 'ate';
                 return false;
             }
-            if (options.length > 1) {
+            if (options.length) {
                 outcome[need] = 'choose';
                 return false;
             }
@@ -869,6 +874,12 @@ class RestManager {
         return need === 'water'
             ? getSettingSafely(MODULE.ID, 'restWaterItems', 'Waterskin, Water (Pint)')
             : getSettingSafely(MODULE.ID, 'restFoodItems', 'Rations');
+    }
+
+    /** Listed names used only by choosing them, lower-cased. Empty: everything is automatic. */
+    static _askFirst() {
+        const names = getSettingSafely(MODULE.ID, 'restProvisionAsk', []);
+        return new Set((Array.isArray(names) ? names : []).map((name) => String(name ?? '').trim().toLowerCase()));
     }
 
     /** Item types a character may put forward as "something else": what could be eaten or drunk. */
@@ -1189,6 +1200,7 @@ class RestManager {
     // ==============================================================
 
     static PROVISION_GM_PROXY = 'restProvisionChosen';
+    static PROVISION_DENIED_NOTICE = 'restProvisionDenied';
 
     /** Whether a need is still open to a choice: owed outright, or a forage the player may replace. */
     static _isOpenNeed(provisions, need) {
@@ -1380,9 +1392,18 @@ class RestManager {
         let allowed = false;
         try {
             const { DialogAPI } = await import('./api-dialog.js');
+            // THE ITEM IS A LINK, so the GM can read what it is before deciding. Core's own
+            // content link: a click opens the sheet, wherever the dialog is.
+            let itemLabel = `<strong>${esc(item.name)}</strong>`;
+            try {
+                const anchor = item.toAnchor?.({ icon: 'fa-solid fa-feather', dataset: { tooltip: 'Open the item' } });
+                if (anchor) itemLabel = anchor.outerHTML;
+            } catch (_error) {
+                /* a plain name still lets the GM decide */
+            }
             allowed = await DialogAPI.confirm({
                 title: 'Provisions',
-                content: `<p><strong>${esc(actor.name)}</strong> wants to ${need === 'water' ? 'drink' : 'eat'} <strong>${esc(item.name)}</strong> as ${kind}.</p>`
+                content: `<p><strong>${esc(actor.name)}</strong> wants to ${need === 'water' ? 'drink' : 'eat'} ${itemLabel} as ${kind}.</p>`
                     + `<p>Allowing it uses one, and adds it to the ${need === 'water' ? 'Water' : 'Food'} Items list for future rests.</p>`,
                 confirmLabel: 'Allow',
                 confirmIcon: 'fa-solid fa-check',
@@ -1428,6 +1449,36 @@ class RestManager {
         }
 
         await updateRestCard(message, provisions);
+        if (!allowed) this._tellDenied(actor, need, item.name);
+    }
+
+    /**
+     * Tell a character's players the GM refused their request. The card says so too, but a
+     * card further up the chat is easy to miss, and the player is waiting on an answer.
+     * Every connected non-GM owner is told: whoever asked is one of them.
+     */
+    static _tellDenied(actor, need, name) {
+        const users = game.users?.contents ?? [...(game.users?.values?.() ?? [])];
+        const userIds = users
+            .filter((user) => user?.active && !user.isGM && actor.testUserPermission?.(user, 'OWNER'))
+            .map((user) => user.id);
+        if (!userIds.length) return;
+        const payload = {
+            userIds,
+            text: `The GM said no to ${name} as ${need === 'water' ? 'water' : 'food'} for ${actor.name}. Choose something else on the rest card.`
+        };
+        // Broadcast and filtered on arrival: the text is no secret, and the wrapper has no
+        // targeted send for a registered function.
+        const socket = SocketManager.getSocket();
+        Promise.resolve(socket?.executeForOthers?.(this.PROVISION_DENIED_NOTICE, payload)).catch((error) => {
+            postConsoleAndNotification(MODULE.NAME, `Rest: Could not tell ${actor.name}'s players about the refusal`, error, false, false);
+        });
+    }
+
+    /** Arrives on every client; shown only to the players it names. */
+    static _showDenied({ userIds, text } = {}) {
+        if (!Array.isArray(userIds) || !userIds.includes(game.user?.id) || !text) return;
+        ui.notifications?.warn(String(text));
     }
 
     /** Add an allowed item to its list, through the same writer the Provisions tab uses. */

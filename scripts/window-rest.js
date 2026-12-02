@@ -105,6 +105,8 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
         'rest-provision-scan': (_event, _target, win) => win?._scanProvisions(),
         'rest-provision-save': (_event, _target, win) => win?._saveProvisions(),
         'rest-provision-kind': (_event, target, win) => win?._toggleProvisionKind(target),
+        'rest-provision-auto': (_event, target, win) => win?._toggleProvisionAuto(target),
+        'rest-provision-open': (_event, target, win) => win?._openProvisionItem(target),
         'rest-select-all': (_event, _target, win) => win?._setAllSelected(true),
         'rest-select-none': (_event, _target, win) => win?._setAllSelected(false)
     };
@@ -386,7 +388,7 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
                         </span>
                     </div>
                     <div class="blacksmith-tool-hint">What counts as food or water on a long rest, and anything in the
-                        party's packs that looks like it should. Uncheck what should not count; the icon on each row says which it counts as.</div>
+                        party's packs that looks like it should. Uncheck what should not count. On each row: the feather opens the item, the bolt or hand says whether it is used automatically or only when the player chooses it, and the last icon says whether it counts as food or water.</div>
                     <div class="blacksmith-rest-provision-results"></div>
                 </div>
             </div>`;
@@ -576,6 +578,7 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
         if (!container) return;
         const esc = foundry.utils.escapeHTML;
         const kindTip = (water) => (water ? 'Counts as water. Click to count it as food.' : 'Counts as food. Click to count it as water.');
+        const autoTip = RestWindow._autoTip;
 
         const row = (entry, checked) => {
             const total = entry.carriers.reduce((sum, c) => sum + c.count, 0);
@@ -590,14 +593,25 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
                 ? 'This name has a comma in it, which the Food Items and Water Items lists cannot hold. Rename the item to use it.'
                 : (checked && !tick ? 'Marked as food on the item, but nothing in its name says so. Tick it to count it.' : '');
             const nameTip = tip ? ` data-tooltip="${esc(tip)}"` : '';
+            const open = entry.itemUuid
+                ? `<button type="button" class="blacksmith-tool-btn is-icon" data-action="rest-provision-open" data-uuid="${esc(entry.itemUuid)}" data-tooltip="Open the item">
+                        <i class="fa-solid fa-feather"></i>
+                    </button>`
+                : `<button type="button" class="blacksmith-tool-btn is-icon" disabled data-tooltip="Nobody in the party carries this, so there is no item to open">
+                        <i class="fa-solid fa-feather"></i>
+                    </button>`;
             return `
-                <div class="blacksmith-rest-provision" data-key="${esc(entry.key)}" data-name="${esc(entry.name)}" data-kind="${isWater ? 'water' : 'food'}">
+                <div class="blacksmith-rest-provision" data-key="${esc(entry.key)}" data-name="${esc(entry.name)}" data-kind="${isWater ? 'water' : 'food'}" data-auto="${entry.auto ? 'true' : 'false'}">
                     <label class="blacksmith-rest-member"${nameTip}>
                         <input type="checkbox" name="rest-provision"${tick ? ' checked' : ''}${entry.listable ? '' : ' disabled'}>
                         <img src="${esc(entry.img ?? 'icons/svg/item-bag.svg')}" alt="">
                         <span class="blacksmith-rest-member-name">${esc(entry.name)}</span>
                         <span class="blacksmith-rest-member-hp" data-tooltip="${esc(carried)}">${entry.carriers.length ? total : '&ndash;'}</span>
                     </label>
+                    ${open}
+                    <button type="button" class="blacksmith-tool-btn is-icon" data-action="rest-provision-auto" data-tooltip="${esc(autoTip(entry.auto))}">
+                        <i class="fa-solid ${entry.auto ? 'fa-bolt' : 'fa-hand'}"></i>
+                    </button>
                     <button type="button" class="blacksmith-tool-btn is-icon" data-action="rest-provision-kind" data-tooltip="${esc(kindTip(isWater))}">
                         <i class="fa-solid ${isWater ? 'fa-droplet' : 'fa-drumstick-bite'}"></i>
                     </button>
@@ -634,6 +648,35 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
         button.dataset.tooltip = water ? 'Counts as water. Click to count it as food.' : 'Counts as food. Click to count it as water.';
     }
 
+    static _autoTip(auto) {
+        return auto
+            ? 'Automatic: used without asking the player. Click to ask first.'
+            : 'Ask first: the player chooses whether to use it or forage. Click to make it automatic.';
+    }
+
+    /** Flip a row between automatic and ask-first. Nothing is saved until Save Provisions. */
+    _toggleProvisionAuto(button) {
+        const row = button?.closest('.blacksmith-rest-provision');
+        if (!row) return;
+        const auto = row.dataset.auto !== 'true';
+        row.dataset.auto = auto ? 'true' : 'false';
+        const icon = button.querySelector('i');
+        icon?.classList.toggle('fa-bolt', auto);
+        icon?.classList.toggle('fa-hand', !auto);
+        button.dataset.tooltip = RestWindow._autoTip(auto);
+    }
+
+    /** Open a carried copy of a provision, so the GM can read it before deciding. */
+    async _openProvisionItem(button) {
+        const uuid = button?.dataset?.uuid;
+        const item = uuid ? await fromUuid(uuid).catch(() => null) : null;
+        if (!item?.sheet) {
+            ui.notifications?.warn('That item could not be found. Scan Inventories to look again.');
+            return;
+        }
+        item.sheet.render(true);
+    }
+
     /** Write every row's verdict to the lists, then scan again so the groups say what is now true. */
     async _saveProvisions() {
         const root = this._getRoot();
@@ -644,7 +687,8 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
                 key: row.dataset.key,
                 name: row.dataset.name,
                 kind: row.dataset.kind === 'water' ? 'water' : 'food',
-                keep: box.checked
+                keep: box.checked,
+                auto: row.dataset.auto === 'true'
             }));
         if (!decisions.length) return;
 

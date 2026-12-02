@@ -3953,6 +3953,17 @@ export const registerSettings = () => {
 		default: []
 	});
 
+	// Listed provisions a character uses only by choosing them: a rare herb they may rather
+	// keep and forage instead. Everything else on the lists is automatic, so an empty list
+	// is how the rest always behaved. Set from the window's Provisions tab.
+	game.settings.register(MODULE.ID, 'restProvisionAsk', {
+		name: 'Rest: provisions that ask first',
+		scope: 'world',
+		config: false,
+		type: Array,
+		default: []
+	});
+
 	// What the GM last chose in the rest window, so it opens where they left it.
 	//
 	// PER USER rather than per device: this is a preference about how someone runs

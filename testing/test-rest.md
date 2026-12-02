@@ -61,13 +61,19 @@ Seen on screen and used, but these specific behaviours were not deliberately che
 - [ ] Press **Scan Inventories**. Expected: the refused item stays under Ignored. Tick it and save: it moves to Current and leaves Ignored.
 - [ ] Untick a Current item and save. Expected: it is removed from its list and shows under Ignored.
 
+## Provisions tab: automatic, feather, refusals (2026-12-02)
+
+- [ ] Open Provisions and press **Scan Inventories**. Expected: each row has a feather, a bolt or hand, and the food/water icon. Current rows show the bolt; New rows show the hand. The feather opens the item's sheet; on a row nobody carries (Current or Ignored) it is greyed out with a tooltip saying why.
+- [ ] Untick a New item, save, then remove every copy of it from the party and scan again. Expected: it is still under **Ignored**, with a dash for its count and a greyed feather. Tick it and save: it moves to Current.
+- [ ] Toggle a Current item to the hand, save, and check that a character carrying only that item is asked on the next long rest, and one carrying it beside an automatic item eats the automatic one.
+
 ## Choosing provisions on a long rest (2026-12-02)
 
 Needs a player client. Track food and water, foraging on, exhaustion on.
 
 - [ ] A character carrying only Rations and a Waterskin rests. Expected: both eaten at once, ticks on the card, no button.
-- [ ] Give them Cheese too (with Cheese on Food Items). Expected: Food shows an hourglass and "Choose what to eat", Water a tick, and a **Choose Provisions** button. The player presses it: the dialog lists Rations and Cheese, then Something else, then Forage instead / Go without. Choosing Cheese ticks Food with "Cheese" beneath and uses one cheese; the rations are untouched.
-- [ ] Choose something else (loot named "Berries" that is on neither list). Expected: the card says "Asked the GM about Berries", and a dialog pops up on the GM's screen. **Allow**: Food ticks with "Berries", one berry is used, and Berries is now on Food Items. Repeat with another item and **Deny**: the card says "The GM said no to ...", the button returns, and that item is no longer offered in the dialog.
+- [ ] Give them Cheese too (with Cheese on Food Items, automatic). Expected: the Rations are eaten without asking and the cheese is untouched. Now mark **Rations** as ask first (the hand) in the Provisions tab, save, and rest again. Expected: Food shows an hourglass and "Choose what to eat", Water a tick, and a **Choose Provisions** button. The player presses it: the dialog lists Rations and Cheese, then Something else, then Forage instead / Go without. Choosing Cheese ticks Food with "Cheese" beneath and uses one cheese; the rations are untouched.
+- [ ] Choose something else (loot named "Berries" that is on neither list). Expected: the card says "Asked the GM about Berries", and a dialog pops up on the GM's screen. **Allow**: Food ticks with "Berries", one berry is used, and Berries is now on Food Items. In the GM's dialog the item name is a link with a feather; clicking it opens the item. After **Allow**, the Provisions tab shows Berries under Current with the hand (ask first). Repeat with another item and **Deny**: the card says "The GM said no to ...", the button returns, that item is no longer offered in the dialog, and the player gets a notification saying the GM said no. A second player who does not own the character gets nothing.
 - [ ] A character with no listed food but loot in the pack: the card shows **Forage for Food and Water** and **Eat or Drink Something Else**. Something else allowed resolves Food; the forage button stays for Water if it is still owed.
 - [ ] Choose Go without for food, then fail the forage for water. Expected: one level of exhaustion in total.
 - [ ] As GM, press Choose Provisions on a player's card and pick something else. Expected: no approval dialog; it is eaten and added to the list.
