@@ -425,7 +425,7 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
         this._syncRestType();
         // Reopened on the Provisions tab: scan again, as a visit to the tab does. A
         // re-render while open redraws the scan the GM is working on.
-        if (options?.isFirstRender && (this._tab === 'provisions')) this._scanProvisions();
+        if (options?.isFirstRender && (this._tab === 'provisions')) this._scanProvisions({ showFound: false });
         else if (this._provisionScan) this._renderProvisions(this._provisionScan);
     }
 
@@ -537,19 +537,26 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
     _setTab(tab) {
         this._tab = tab === 'provisions' ? 'provisions' : 'rest';
         this._syncRestType();
-        // THE LIST IS THE TAB'S CONTENT, so it is there when the tab opens rather than
-        // behind a button. FRESH ON EVERY VISIT: unsaved ticks are discarded, not kept.
-        // The window is a singleton that outlives being closed, so a cached scan would
-        // otherwise come back days later showing a GM what they decided not to save,
-        // against inventories that have changed since.
-        if (this._tab === 'provisions') this._scanProvisions();
+        // THE CURRENT LIST IS THE TAB'S CONTENT, so it is there when the tab opens. What is
+        // NEW waits for Scan Inventories. Fresh on every visit: unsaved ticks and an unsaved
+        // scan are discarded. The window is a singleton that outlives being closed, so a
+        // kept scan would come back days later showing what the GM decided not to save.
+        if (this._tab === 'provisions') this._scanProvisions({ showFound: false });
     }
 
     // ==============================================================
     // ===== THE PROVISIONS TAB =====================================
     // ==============================================================
 
-    _scanProvisions() {
+    /** Whether the drawn scan shows New and Ignored, or only Current. */
+    _showFound = false;
+
+    /**
+     * Read the lists and the party's packs. Opening the tab reads them too, for Current's
+     * counts, but shows New and Ignored only when the GM asked: `showFound`.
+     */
+    _scanProvisions({ showFound = true } = {}) {
+        this._showFound = showFound;
         this._provisionScan = scanProvisions();
         this._renderProvisions(this._provisionScan);
     }
@@ -605,8 +612,10 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
         const inventories = `${scan.scanned} ${scan.scanned === 1 ? 'inventory' : 'inventories'}`;
         container.innerHTML = [
             group('Current', scan.current, true, 'Nothing counts as food or water yet.'),
-            group('New', scan.found, true, `Nothing new in ${inventories}.`),
-            scan.ignored.length ? group('Ignored', scan.ignored, false, '') : ''
+            this._showFound
+                ? group('New', scan.found, true, `Nothing new in ${inventories}.`)
+                : '<div class="blacksmith-tool-hint">Scan Inventories to look for food and drink in the party\'s packs that is not on the list yet.</div>',
+            (this._showFound && scan.ignored.length) ? group('Ignored', scan.ignored, false, '') : ''
         ].join('');
 
         const save = root.querySelector('.blacksmith-rest-provision-save');

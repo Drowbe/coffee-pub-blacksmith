@@ -359,7 +359,10 @@ first. They are the only thing a rest reads.
 The rest window's **Provisions** tab fills them. It opens on a scan (`utility-rest-provisions.js`) that
 reads every inventory in `api.party.resting()` and sorts what it finds into three groups: **Current** (every
 name on the two lists, carried or not), **New** (looks like food or drink and is on neither list), and
-**Ignored** (refused before). Save writes the verdicts back:
+**Ignored** (refused before). Opening the tab scans too, for Current's counts, but draws only Current; New and
+Ignored appear when **Scan Inventories** is pressed (`_showFound`). The window is a singleton that survives
+being closed, so the scan is redone on every visit and on reopening: an unsaved scan is never shown again.
+Save writes the verdicts back:
 
 - **Order is kept.** Kept names stay where they were; accepted names go after them. An item switched from
   food to water leaves the food list and goes to the end of the water list.
