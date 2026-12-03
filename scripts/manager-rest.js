@@ -1262,9 +1262,9 @@ class RestManager {
         const select = (need) => {
             const listed = this._listedProvisions(actor, this._listFor(need));
             const declined = new Set(provisions.declined?.[need] ?? []);
-            // A REFUSED ITEM STAYS IN THE LIST, greyed out. Hiding it read as the item having
-            // been taken from the pack; shown and disabled, the player sees what was refused
-            // and still cannot put it forward twice on this card.
+            // A REFUSED ITEM STAYS IN THE LIST, and can be asked for again: the GM who said
+            // no a minute ago may say yes now. Hiding it read as the item having been taken
+            // from the pack. It carries a note so the player knows what they are re-asking.
             const other = this._otherProvisions(actor, listed)
                 .sort((a, b) => a.name.localeCompare(b.name));
             const refused = (item) => declined.has(item.name.trim().toLowerCase());
@@ -1272,8 +1272,7 @@ class RestManager {
                 const left = this._remaining(item);
                 return left > 1 ? ` (${left})` : '';
             };
-            const option = (value, label, disabled = false) =>
-                `<option value="${esc(value)}"${disabled ? ' disabled' : ''}>${esc(label)}</option>`;
+            const option = (value, label) => `<option value="${esc(value)}">${esc(label)}</option>`;
             const label = need === 'water' ? 'Drink' : 'Eat';
 
             const first = listed.length ? `
@@ -1295,7 +1294,7 @@ class RestManager {
                         listed.length ? '' : option('', provisions[need] === 'pending' ? 'Leave it to foraging' : 'Decide later'),
                         other.length
                             ? `<optgroup label="The GM decides">${other.map((item) => (refused(item)
-                                ? option(`other:${item.id}`, `${item.name} (the GM said no)`, true)
+                                ? option(`other:${item.id}`, `${item.name}${count(item)} (the GM said no)`)
                                 : option(`other:${item.id}`, `${item.name}${count(item)}`))).join('')}</optgroup>`
                             : '',
                         option('without', need === 'water' ? 'Go without water' : 'Go without food')
@@ -1419,11 +1418,6 @@ class RestManager {
 
             // LISTED IS DECIDED HERE, from the settings, never taken from the payload.
             const listed = this._listedProvisions(actor, this._listFor(need)).includes(item);
-            // Refused once on this card is refused: the dialog greys it out, and a stale
-            // dialog or a crafted payload is not a second asking.
-            const key = item.name.trim().toLowerCase();
-            if (!listed && !approved && (provisions.declined?.[need] ?? []).includes(key)) continue;
-
             if (listed || approved) {
                 await this._consume(item);
                 provisions[need] = 'ate';

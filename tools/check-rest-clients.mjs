@@ -1245,20 +1245,15 @@ const lastWritten = (message) => {
         && items[2].updates.length === 0 && accepted.length === 0,
         JSON.stringify(state));
 
-    // Asking again for what was refused on this card is not a second asking: the dialog
-    // greys it out, and a stale dialog or a crafted payload is turned away here.
+    // Refused is not refused for good: the same item may be put forward again on the
+    // same card, and the GM is asked again.
     await gm._applyProvisionChoice({ messageId: message.id, actorUuid: actor.uuid, choices: { food: 'other:b' } });
     state = lastWritten(message);
-    check('Refused once on this card: putting it forward again asks nobody and eats nothing.',
-        state.food === 'choose' && asked.length === 1 && items[2].updates.length === 0,
+    check('Refused once, asked for again: the GM is asked a second time.',
+        state.food === 'awaiting' && asked.length === 2 && items[2].updates.length === 0,
         JSON.stringify({ state, asked: asked.length }));
-
-    // Allowed, on a fresh card.
-    const fresh = cardFor({ ...choiceCard });
-    await gm._applyProvisionChoice({ messageId: fresh.id, actorUuid: actor.uuid, choices: { food: 'other:b' } });
-    lastWritten(fresh);
-    await gm._settleRequest(fresh.id, actor, 'food', items[2], true);
-    state = lastWritten(fresh);
+    await gm._settleRequest(message.id, actor, 'food', items[2], true);
+    state = lastWritten(message);
     check('Allowed: eaten, and added to that list.',
         state.food === 'ate' && state.items?.food === 'Berries' && items[2].updates.length === 1
         && accepted.length === 1 && accepted[0][0] === 'Berries' && accepted[0][1] === 'food',
@@ -1270,6 +1265,7 @@ const lastWritten = (message) => {
     await gm._applyProvisionChoice({ messageId: gmMessage.id, actorUuid: gmActor.uuid, choices: { food: 'other:b' } }, { approved: true });
     check('Something else chosen BY THE GM is eaten without asking.',
         lastWritten(gmMessage).food === 'ate' && gmItems[2].updates.length === 1 && asked.length === 2,
+        // two: the player's first asking and their second, none for the GM's own pick
         `asked ${asked.length} time(s); the GM's pick must not raise a dialog`);
 
     gm._acceptProvision = realAccept;

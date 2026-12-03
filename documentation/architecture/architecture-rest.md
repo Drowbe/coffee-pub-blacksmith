@@ -459,7 +459,7 @@ tab's `saveProvisions` would also take a name off the other list, which is right
 goes on as **ask first**: the player argued for it, so on later nights it is offered, not taken. The item in
 the GM's dialog is core's content link (`Item#toAnchor` with a feather icon), so the GM can open it first.
 Denied, or the dialog closed: the need goes back to what it was (`choose` or `pending`), `declinedLast` puts
-the refusal on the row, and `declined` greys the item out of this card's offers (shown disabled, "the GM said no": hiding it read as the item having left the pack); `_applyProvisionChoice` also turns a declined item away, so a stale dialog cannot ask twice. The character's connected
+the refusal on the row, and `declined` marks the item "(the GM said no)" in this card's offers. It stays selectable: the GM may say yes on a second asking. It used to be hidden, which read as the item having left the pack. The character's connected
 non-GM owners are also told with a toast (`sendToastToUsers`, which broadcasts and renders only on the
 listed clients), since the card may be well up the chat by the time the GM answers.
 

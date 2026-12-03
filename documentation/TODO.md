@@ -170,6 +170,36 @@ other `new DialogV2` sites (`api-menubar.js` x4, `manager-vote.js` x2, `utility-
 
 ---
 
+## Dialog API (requested by Squire, 2026-12-02)
+
+Squire built these for its approval and transfer dialogs and will delete its copies once ours ship. Its
+reference: `coffee-pub-squire/scripts/manager-gm-approval.js` (`decide`, `showTimedOut`, `itemSummary`) and
+`styles/dialog-decision.css`. Tell Squire the version these land in.
+
+### A deadline on `api.dialog`: countdown, then a timed-out notice
+
+Add `timeout: { ms } | { deadline }` (the earlier wins) to `wait`, `choose`, `prompt`, and `confirm` in
+`scripts/api-dialog.js`. Show a draining bar with "1:30 left" under the content, in the danger colour for
+the last 30s. On expiry, resolve the new `DIALOG_ACTIONS.TIMEOUT`, then open an un-awaited notice at the
+same position and width, using `expired: { title, content }`, or no notice when `expired: false`.
+`confirm` resolves a `timeoutValue`, which defaults to `closeValue`. `gmRequest.askUser` handlers also get
+a `deadline` with a 2s margin built in, so a dialog closes before the GM stops waiting. Verify with a suite
+check in `testing/suites/`, then live with a 10s timeout.
+
+### Cascade stacked dialogs
+
+Concurrent dialogs open exactly on top of each other, and two provisions requests hid one behind the
+other. Offset each new dialog 32px down and right per dialog already open. Skip this only when the caller
+passes `position.top` or `position.left`; a width alone still cascades, which Squire needs. Applied in
+`openDialog`. Verify by opening three at once.
+
+### A display-only entity header for dialog content
+
+A 48px image, a bold name, and a muted detail line, for "the thing being asked about".
+`.blacksmith-entity` is a selectable `<label>` with an input, so it does not fit. Add a component and
+helper that escapes its own input, plus an entry in `documentation/designsystem/design-components.md`, and
+use it in the rest provisions Allow/Deny dialog as consumer zero.
+
 ## NPC scaling
 
 Written and awaiting live verification: `testing/npc-scaling.md`. What is left, and why, is in
