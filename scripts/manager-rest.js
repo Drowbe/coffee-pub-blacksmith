@@ -1075,10 +1075,14 @@ class RestManager {
      * WRITING is the part that cannot happen there: the card was authored by the GM
      * and `ChatCardsAPI.update` refuses a user who cannot modify the message. So the
      * outcome is handed to the GM, who applies the exhaustion and rewrites the card.
+     *
+     * `afterChoice` is the provisions dialog's Forage button, which has just asked the GM
+     * to turn the open needs to a forage. A player's copy of the card may not have caught
+     * up yet, so the pending check is left to the GM, who applies the roll only if it is.
      */
-    static async _onForageClicked(message) {
+    static async _onForageClicked(message, { afterChoice = false } = {}) {
         const state = message?.getFlag?.(MODULE.ID, 'rest');
-        if (!state || !isForagePending(state)) return;
+        if (!state || (!afterChoice && !isForagePending(state))) return;
 
         const actor = await fromUuid(state.actorUuid).catch(() => null);
         if (!actor) {
@@ -1240,7 +1244,14 @@ class RestManager {
         const needs = ['food', 'water'].filter((need) => this._isOpenNeed(provisions, need));
         if (!needs.length) return settled();
 
+        // TWO STEPS, NOT ONE LONG LIST. The first dropdown is the character's own listed
+        // provisions, defaulting to the first, plus "Choose something else"; only that
+        // reveals the second, which holds what the GM must allow and going without. With
+        // nothing listed, the first step has nothing to offer and the second shows alone.
+        // Foraging is not an option in either: it is a roll, so it is a button, and it does
+        // exactly what the card's Forage button does.
         const esc = foundry.utils.escapeHTML;
+        const ELSE = 'else';
         const select = (need) => {
             const listed = this._listedProvisions(actor, this._listFor(need));
             const declined = new Set(provisions.declined?.[need] ?? []);
@@ -1251,59 +1262,88 @@ class RestManager {
                 const left = this._remaining(item);
                 return left > 1 ? ` (${left})` : '';
             };
-            const option = (value, label, selected = false) =>
-                `<option value="${esc(value)}"${selected ? ' selected' : ''}>${esc(label)}</option>`;
+            const option = (value, label) => `<option value="${esc(value)}">${esc(label)}</option>`;
+            const label = need === 'water' ? 'Drink' : 'Eat';
 
-            // The default is what the card would otherwise do: the first listed provision
-            // for a choice, the roll for an owed forage.
-            const forageFirst = provisions[need] === 'pending';
-            const fallbacks = [
-                provisions.canForage ? option('forage', forageFirst ? 'Forage (roll on the card)' : 'Forage instead', forageFirst) : '',
-                option('without', need === 'water' ? 'Go without water' : 'Go without food')
-            ].join('');
-            const groups = [
-                listed.length
-                    ? `<optgroup label="${esc(need === 'water' ? 'Your water' : 'Your food')}">${listed.map((item, i) => option(`item:${item.id}`, `${item.name}${count(item)}`, !forageFirst && i === 0)).join('')}</optgroup>`
-                    : '',
-                other.length
-                    ? `<optgroup label="Something else (the GM decides)">${other.map((item) => option(`other:${item.id}`, `${item.name}${count(item)}`)).join('')}</optgroup>`
-                    : '',
-                `<optgroup label="Or">${fallbacks}</optgroup>`
-            ].join('');
-            return `
+            const first = listed.length ? `
                 <div class="form-group">
-                    <label>${need === 'water' ? 'Drink' : 'Eat'}</label>
-                    <div class="form-fields"><select name="${need}">${groups}</select></div>
+                    <label>${label}</label>
+                    <div class="form-fields"><select name="${need}" data-provision-step="${need}">${[
+                        ...listed.map((item) => option(`item:${item.id}`, `${item.name}${count(item)}`)),
+                        option(ELSE, 'Choose something else')
+                    ].join('')}</select></div>
+                </div>` : '';
+            const second = `
+                <div class="form-group" data-provision-other="${need}"${listed.length ? ' style="display: none;"' : ''}>
+                    <label>${listed.length ? 'Instead' : label}</label>
+                    <div class="form-fields"><select name="${need}-other">${[
+                        other.length
+                            ? `<optgroup label="The GM decides">${other.map((item) => option(`other:${item.id}`, `${item.name}${count(item)}`)).join('')}</optgroup>`
+                            : '',
+                        option('without', need === 'water' ? 'Go without water' : 'Go without food')
+                    ].join('')}</select></div>
                 </div>`;
+            return first + second;
         };
+        const readChoices = (form) => Object.fromEntries(needs.map((need) => {
+            const first = form?.elements?.[need]?.value;
+            return [need, (first && first !== ELSE) ? first : (form?.elements?.[`${need}-other`]?.value ?? null)];
+        }));
 
         const { DialogAPI } = await import('./api-dialog.js');
-        const { action, value } = await DialogAPI.prompt({
+        const { action, value, result } = await DialogAPI.wait({
             title: `${actor.name}: Provisions`,
             content: `<p>Choose what ${esc(actor.name)} eats and drinks tonight. Something not on the list goes to the GM to allow.</p>${needs.map(select).join('')}`,
-            submitLabel: 'Choose',
-            getValue: (root) => Object.fromEntries(needs.map((need) => [need, root.elements[need]?.value ?? null]))
+            buttons: [
+                { action: 'cancel', label: 'Cancel', icon: 'fa-solid fa-xmark' },
+                provisions.canForage ? { action: 'forage', label: 'Forage', icon: 'fa-solid fa-dice-d20' } : null,
+                { action: 'choose', label: 'Choose', icon: 'fa-solid fa-check', default: true, callback: readChoices }
+            ].filter(Boolean),
+            onRender: (root) => {
+                root?.querySelectorAll?.('[data-provision-step]').forEach((step) => {
+                    const other = root.querySelector(`[data-provision-other="${step.dataset.provisionStep}"]`);
+                    const sync = () => { if (other) other.style.display = step.value === ELSE ? '' : 'none'; };
+                    step.addEventListener('change', sync);
+                    sync();
+                });
+            }
         });
-        if (action !== DialogAPI.ACTIONS.SUBMIT || !value) return;
+        if (action !== DialogAPI.ACTIONS.SUBMIT) return;
 
-        const payload = { messageId: message.id, actorUuid: state.actorUuid, choices: value };
+        // FORAGE IS THE CARD'S BUTTON, pressed from here. Every open need is turned to a
+        // forage first -- the same choice the card records -- and then the one check
+        // covers them all, exactly as it does from chat.
+        const foraging = value === 'forage';
+        const choices = foraging ? Object.fromEntries(needs.map((need) => [need, 'forage'])) : result;
+        if (!choices) return;
 
-        // A GM's own choice is its own approval: there is nobody else to ask.
+        const sent = await this._sendProvisionChoice(message, state, actor, choices);
+        if (sent && foraging) await this._onForageClicked(message, { afterChoice: true });
+    }
+
+    /**
+     * Hand a provisions choice to whoever may write the card. A GM's own choice is its own
+     * approval: there is nobody else to ask. Returns whether it arrived.
+     */
+    static async _sendProvisionChoice(message, state, actor, choices) {
+        const payload = { messageId: message.id, actorUuid: state.actorUuid, choices };
         if (game.user?.isGM) {
             await this._applyProvisionChoice(payload, { approved: true });
-            return;
+            return true;
         }
 
         const socket = SocketManager.getSocket();
         if (typeof socket?.executeAsGM !== 'function') {
             ui.notifications?.warn('Your choice could not be sent: no GM is connected. Ask your GM to resolve it.');
-            return;
+            return false;
         }
         try {
             await socket.executeAsGM(this.PROVISION_GM_PROXY, payload);
+            return true;
         } catch (error) {
             postConsoleAndNotification(MODULE.NAME, `Rest: Could not send ${actor.name}'s provisions to the GM`, error, false, false);
             ui.notifications?.warn('Your choice could not be sent. Ask your GM to resolve it.');
+            return false;
         }
     }
 

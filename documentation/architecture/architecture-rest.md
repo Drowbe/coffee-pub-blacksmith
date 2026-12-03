@@ -433,9 +433,18 @@ The states a need can be in, on `provisions.food` / `provisions.water`:
 | `awaiting` | Something else is with the GM | Hourglass, "Asked the GM about ..." |
 
 The dialog runs on the clicking client and reads the **live** actor, not the card, since minutes have
-passed. Its options are the listed provisions, then **something else**: consumables, loot and containers on
-neither list (`RestManager.OTHER_TYPES`), including anything the Provisions tab refused, since arguing for it
-is the point; then Forage instead and Go without.
+passed. It asks in **two steps** per need. The first dropdown holds the listed provisions, defaulting to the
+first, and "Choose something else"; only that reveals the second, which holds **something else** --
+consumables, loot and containers on neither list (`RestManager.OTHER_TYPES`), including anything the
+Provisions tab refused, since arguing for it is the point -- and Go without. With nothing listed the first
+step is omitted and the second shows alone. Both are named selects (`food`, `food-other`); the shown one
+wins.
+
+**Forage is a button, not an option**, shown when the card has `canForage`. It does what the card's Forage
+button does: every open need is sent as the `forage` choice (turning `choose` to `pending`), then
+`_onForageClicked(message, { afterChoice: true })` opens the roll. `afterChoice` skips the local pending
+check, because a player's copy of the card may not have caught up with the GM's write; `_applyForage`
+still checks on the GM's side, so a roll for a card that is no longer pending applies nothing.
 
 The choice crosses to the GM on `PROVISION_GM_PROXY`. **Whether an item is listed is decided there, from the
 settings, never taken from the payload**, and no approval flag crosses the socket: only a GM's own click,
