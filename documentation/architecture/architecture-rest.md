@@ -459,9 +459,14 @@ tab's `saveProvisions` would also take a name off the other list, which is right
 goes on as **ask first**: the player argued for it, so on later nights it is offered, not taken. The item in
 the GM's dialog is core's content link (`Item#toAnchor` with a feather icon), so the GM can open it first.
 Denied, or the dialog closed: the need goes back to what it was (`choose` or `pending`), `declinedLast` puts
-the refusal on the row, and `declined` keeps the item out of this card's offers. The character's connected
-non-GM owners are also told in a notification (`PROVISION_DENIED_NOTICE`, broadcast and filtered on arrival
-by `userIds`), since the card may be well up the chat by the time the GM answers.
+the refusal on the row, and `declined` greys the item out of this card's offers (shown disabled, "the GM said no": hiding it read as the item having left the pack); `_applyProvisionChoice` also turns a declined item away, so a stale dialog cannot ask twice. The character's connected
+non-GM owners are also told with a toast (`sendToastToUsers`, which broadcasts and renders only on the
+listed clients), since the card may be well up the chat by the time the GM answers.
+
+**Every message the rest code shows is a Blacksmith toast, never `ui.notifications`.** `manager-rest.js`
+and `window-rest.js` each route through a local `notify()` that calls `ToastAPI.show` with the
+`blacksmith-rest` stack key, so a run of messages replaces rather than piles up. The check stubs `ui` as
+empty, so a stray notification call shows nothing there instead of passing for a warning.
 
 **With foraging off, something else in the pack defers the level.** A character with nothing listed used to
 be charged exhaustion inside `_provision`. If they carry something else they are now asked, and Go without

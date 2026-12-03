@@ -100,7 +100,9 @@ globalThis.CONFIG = {
         }
     }
 };
-globalThis.ui = { notifications: { warn: (m) => world.warnings.push(m) } };
+// No notification bar: rest code speaks through Blacksmith's toasts, so a stray
+// ui.notifications call would find nothing here rather than pass for a warning.
+globalThis.ui = {};
 globalThis.fromUuid = async (uuid) => world.actors.get(uuid) ?? null;
 globalThis.Hooks = { once: (name, fn) => (globalThis.__socketReadyCallbacks ??= []).push({ name, fn }) };
 globalThis.game = {
@@ -157,6 +159,8 @@ const REST_PREAMBLE = `
     const getSettingSafely = (m, k, d) => (k in globalThis.__world.settings ? globalThis.__world.settings[k] : d);
     const HookManager = { registerHook: () => {} };
     const ChatCardsAPI = globalThis.__ChatCardsAPI;
+    const ToastAPI = { show: (config) => globalThis.__world.warnings.push(config.subtitle) };
+    const sendToastToUsers = async (config, userIds) => { (globalThis.__world.toasts ??= []).push({ config, userIds }); return true; };
     const {
         buildRestState, postRestCardFromState, updateRestCard, updateRestCardState,
         isForagePending, isRestPending, isChoicePending
@@ -1228,29 +1232,33 @@ const lastWritten = (message) => {
         { id: 'theGM', active: true, isGM: true }
     ] };
     actor.testUserPermission = (user) => user.id !== 'stranger';
-    const broadcasts = [];
-    const realSockets = globalThis.__SocketManager;
-    globalThis.__SocketManager = {
-        isSocketReady: true,
-        getSocket: () => ({ executeForOthers: async (name, payload) => { broadcasts.push({ name, payload }); } })
-    };
+    world.toasts = [];
     await gm._settleRequest(message.id, actor, 'food', items[2], false);
     state = lastWritten(message);
-    const notice = broadcasts.find((entry) => entry.name === gm.PROVISION_DENIED_NOTICE);
-    check("Refused: the character's player is told, and no one else is named.",
-        notice?.payload?.userIds?.join() === 'owner' && /said no to Berries/.test(notice?.payload?.text ?? ''),
-        JSON.stringify(notice ?? null));
-    globalThis.__SocketManager = realSockets;
+    const notice = world.toasts.at(-1);
+    check("Refused: the character's player is told with a toast, and no one else is named.",
+        world.toasts.length === 1 && notice?.userIds?.join() === 'owner' && /Berries/.test(notice?.config?.subtitle ?? ''),
+        JSON.stringify(world.toasts));
     globalThis.game.users = realUsers;
     check('Refused: back to the choice, the card says so, and it is not offered again.',
         state.food === 'choose' && state.declinedLast?.food === 'Berries' && state.declined?.food?.includes('berries')
         && items[2].updates.length === 0 && accepted.length === 0,
         JSON.stringify(state));
 
+    // Asking again for what was refused on this card is not a second asking: the dialog
+    // greys it out, and a stale dialog or a crafted payload is turned away here.
     await gm._applyProvisionChoice({ messageId: message.id, actorUuid: actor.uuid, choices: { food: 'other:b' } });
-    lastWritten(message);
-    await gm._settleRequest(message.id, actor, 'food', items[2], true);
     state = lastWritten(message);
+    check('Refused once on this card: putting it forward again asks nobody and eats nothing.',
+        state.food === 'choose' && asked.length === 1 && items[2].updates.length === 0,
+        JSON.stringify({ state, asked: asked.length }));
+
+    // Allowed, on a fresh card.
+    const fresh = cardFor({ ...choiceCard });
+    await gm._applyProvisionChoice({ messageId: fresh.id, actorUuid: actor.uuid, choices: { food: 'other:b' } });
+    lastWritten(fresh);
+    await gm._settleRequest(fresh.id, actor, 'food', items[2], true);
+    state = lastWritten(fresh);
     check('Allowed: eaten, and added to that list.',
         state.food === 'ate' && state.items?.food === 'Berries' && items[2].updates.length === 1
         && accepted.length === 1 && accepted[0][0] === 'Berries' && accepted[0][1] === 'food',

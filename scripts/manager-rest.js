@@ -36,6 +36,15 @@ import {
 import { ChatCardsAPI } from './api-chat-cards.js';
 import { RollsAPI } from './api-rolls.js';
 import { SocketManager } from './manager-sockets.js';
+import { ToastAPI, sendToastToUsers } from './api-toast.js';
+
+/**
+ * Tell this client something. Blacksmith's toast, never Foundry's notification bar:
+ * the suite speaks to players through its own surface.
+ */
+function notify(subtitle, { icon = 'fa-solid fa-triangle-exclamation' } = {}) {
+    ToastAPI.show({ title: 'Rest', subtitle, icon, duration: 6, moduleId: 'blacksmith-core', stackKey: 'blacksmith-rest' });
+}
 
 class RestManager {
 
@@ -223,7 +232,6 @@ class RestManager {
             // click, which never reaches the socket, may skip that.
             socket.register(this.PROVISION_GM_PROXY, (payload) => this._applyProvisionChoice(payload));
             // The other direction: the GM telling a character's players their request was refused.
-            socket.register(this.PROVISION_DENIED_NOTICE, (payload) => this._showDenied(payload));
             socket.register(this.HIT_DIE_GM_PROXY, (payload) => this._applyHitDie(payload));
 
             postConsoleAndNotification(MODULE.NAME, "Rest: GM proxies registered", "", true, false);
@@ -339,14 +347,14 @@ class RestManager {
         try {
             const actor = await fromUuid(state.actorUuid).catch(() => null);
             if (!actor) {
-                ui.notifications?.warn('That character no longer exists.');
+                notify('That character no longer exists.');
                 return;
             }
 
             // The GM may rest anyone -- which is also how a character whose player is
             // away gets their rest. Everyone else rests only their own.
             if (!game.user?.isGM && !actor.isOwner) {
-                ui.notifications?.warn(`${actor.name} is not yours to rest.`);
+                notify(`${actor.name} is not yours to rest.`);
                 return;
             }
 
@@ -383,7 +391,7 @@ class RestManager {
             await actor[isLong ? 'longRest' : 'shortRest'](config);
         } catch (error) {
             postConsoleAndNotification(MODULE.NAME, `Rest: ${state.name} could not rest`, error, false, false);
-            ui.notifications?.warn(`${state.name} could not rest. See the console for details.`);
+            notify(`${state.name} could not rest. See the console for details.`);
         } finally {
             this._restsInFlight.delete(message.id);
         }
@@ -427,7 +435,7 @@ class RestManager {
         // the card is authored by the GM. Same GM proxy the pins and tags managers use.
         const socket = SocketManager.getSocket();
         if (typeof socket?.executeAsGM !== 'function') {
-            ui.notifications?.warn('Your rest was not recorded: no GM is connected.');
+            notify('Your rest was not recorded: no GM is connected.');
             return;
         }
 
@@ -968,12 +976,12 @@ class RestManager {
         try {
             const actor = await fromUuid(state.actorUuid).catch(() => null);
             if (!actor) {
-                ui.notifications?.warn('That character no longer exists.');
+                notify('That character no longer exists.');
                 return;
             }
 
             if (!game.user?.isGM && !actor.isOwner) {
-                ui.notifications?.warn(`${actor.name} is not yours to roll for.`);
+                notify(`${actor.name} is not yours to roll for.`);
                 return;
             }
 
@@ -1024,7 +1032,7 @@ class RestManager {
 
         const socket = SocketManager.getSocket();
         if (typeof socket?.executeAsGM !== 'function') {
-            ui.notifications?.warn('Your hit die was rolled, but the card could not be updated: no GM is connected.');
+            notify('Your hit die was rolled, but the card could not be updated: no GM is connected.');
             return;
         }
 
@@ -1032,7 +1040,7 @@ class RestManager {
             await socket.executeAsGM(this.HIT_DIE_GM_PROXY, payload);
         } catch (error) {
             postConsoleAndNotification(MODULE.NAME, "Rest: Could not send the hit die result to the GM", error, false, false);
-            ui.notifications?.warn('Your hit die was rolled, but the card could not be updated.');
+            notify('Your hit die was rolled, but the card could not be updated.');
         }
     }
 
@@ -1086,7 +1094,7 @@ class RestManager {
 
         const actor = await fromUuid(state.actorUuid).catch(() => null);
         if (!actor) {
-            ui.notifications?.warn('That character no longer exists.');
+            notify('That character no longer exists.');
             return;
         }
 
@@ -1094,7 +1102,7 @@ class RestManager {
         // resolved. Everyone else may roll only for their own character. The card is
         // public, so this decides what a reader may DO rather than what they see.
         if (!game.user?.isGM && !actor.isOwner) {
-            ui.notifications?.warn(`${actor.name} is not yours to roll for.`);
+            notify(`${actor.name} is not yours to roll for.`);
             return;
         }
 
@@ -1141,7 +1149,7 @@ class RestManager {
 
         const socket = SocketManager.getSocket();
         if (typeof socket?.executeAsGM !== 'function') {
-            ui.notifications?.warn('Your roll could not be applied: no GM is connected. Ask your GM to resolve it.');
+            notify('Your roll could not be applied: no GM is connected. Ask your GM to resolve it.');
             return;
         }
 
@@ -1152,7 +1160,7 @@ class RestManager {
             await socket.executeAsGM(this.FORAGE_GM_PROXY, payload);
         } catch (error) {
             postConsoleAndNotification(MODULE.NAME, `Rest: Could not send ${actor.name}'s forage roll to the GM`, error, false, false);
-            ui.notifications?.warn('Your roll could not be applied. Ask your GM to resolve it.');
+            notify('Your roll could not be applied. Ask your GM to resolve it.');
         }
     }
 
@@ -1204,7 +1212,6 @@ class RestManager {
     // ==============================================================
 
     static PROVISION_GM_PROXY = 'restProvisionChosen';
-    static PROVISION_DENIED_NOTICE = 'restProvisionDenied';
 
     /** Whether a need is still open to a choice: owed outright, or a forage the player may replace. */
     static _isOpenNeed(provisions, need) {
@@ -1227,17 +1234,17 @@ class RestManager {
         const settled = () => {
             postConsoleAndNotification(MODULE.NAME, 'Rest: Choose Provisions pressed on a settled card',
                 JSON.stringify({ food: provisions?.food, water: provisions?.water, canOther: provisions?.canOther }), false, false);
-            ui.notifications?.info('There is nothing left to choose on this card.');
+            notify('There is nothing left to choose on this card.', { icon: 'fa-solid fa-circle-info' });
         };
         if (!provisions || !isChoicePending(state)) return settled();
 
         const actor = await fromUuid(state.actorUuid).catch(() => null);
         if (!actor) {
-            ui.notifications?.warn('That character no longer exists.');
+            notify('That character no longer exists.');
             return;
         }
         if (!game.user?.isGM && !actor.isOwner) {
-            ui.notifications?.warn(`${actor.name} is not yours to choose for.`);
+            notify(`${actor.name} is not yours to choose for.`);
             return;
         }
 
@@ -1255,14 +1262,18 @@ class RestManager {
         const select = (need) => {
             const listed = this._listedProvisions(actor, this._listFor(need));
             const declined = new Set(provisions.declined?.[need] ?? []);
+            // A REFUSED ITEM STAYS IN THE LIST, greyed out. Hiding it read as the item having
+            // been taken from the pack; shown and disabled, the player sees what was refused
+            // and still cannot put it forward twice on this card.
             const other = this._otherProvisions(actor, listed)
-                .filter((item) => !declined.has(item.name.trim().toLowerCase()))
                 .sort((a, b) => a.name.localeCompare(b.name));
+            const refused = (item) => declined.has(item.name.trim().toLowerCase());
             const count = (item) => {
                 const left = this._remaining(item);
                 return left > 1 ? ` (${left})` : '';
             };
-            const option = (value, label) => `<option value="${esc(value)}">${esc(label)}</option>`;
+            const option = (value, label, disabled = false) =>
+                `<option value="${esc(value)}"${disabled ? ' disabled' : ''}>${esc(label)}</option>`;
             const label = need === 'water' ? 'Drink' : 'Eat';
 
             const first = listed.length ? `
@@ -1277,8 +1288,15 @@ class RestManager {
                 <div class="form-group" data-provision-other="${need}"${listed.length ? ' style="display: none;"' : ''}>
                     <label>${listed.length ? 'Instead' : label}</label>
                     <div class="form-fields"><select name="${need}-other">${[
+                        // SHOWN ALONE, IT MUST DEFAULT TO NOTHING. With nothing listed this is
+                        // the only dropdown for the need, and defaulting to the first item in
+                        // the pack sent the GM a request the player never made: choosing food
+                        // also asked about the first thing in the pack as water.
+                        listed.length ? '' : option('', provisions[need] === 'pending' ? 'Leave it to foraging' : 'Decide later'),
                         other.length
-                            ? `<optgroup label="The GM decides">${other.map((item) => option(`other:${item.id}`, `${item.name}${count(item)}`)).join('')}</optgroup>`
+                            ? `<optgroup label="The GM decides">${other.map((item) => (refused(item)
+                                ? option(`other:${item.id}`, `${item.name} (the GM said no)`, true)
+                                : option(`other:${item.id}`, `${item.name}${count(item)}`))).join('')}</optgroup>`
                             : '',
                         option('without', need === 'water' ? 'Go without water' : 'Go without food')
                     ].join('')}</select></div>
@@ -1334,7 +1352,7 @@ class RestManager {
 
         const socket = SocketManager.getSocket();
         if (typeof socket?.executeAsGM !== 'function') {
-            ui.notifications?.warn('Your choice could not be sent: no GM is connected. Ask your GM to resolve it.');
+            notify('Your choice could not be sent: no GM is connected. Ask your GM to resolve it.');
             return false;
         }
         try {
@@ -1342,7 +1360,7 @@ class RestManager {
             return true;
         } catch (error) {
             postConsoleAndNotification(MODULE.NAME, `Rest: Could not send ${actor.name}'s provisions to the GM`, error, false, false);
-            ui.notifications?.warn('Your choice could not be sent. Ask your GM to resolve it.');
+            notify('Your choice could not be sent. Ask your GM to resolve it.');
             return false;
         }
     }
@@ -1401,6 +1419,11 @@ class RestManager {
 
             // LISTED IS DECIDED HERE, from the settings, never taken from the payload.
             const listed = this._listedProvisions(actor, this._listFor(need)).includes(item);
+            // Refused once on this card is refused: the dialog greys it out, and a stale
+            // dialog or a crafted payload is not a second asking.
+            const key = item.name.trim().toLowerCase();
+            if (!listed && !approved && (provisions.declined?.[need] ?? []).includes(key)) continue;
+
             if (listed || approved) {
                 await this._consume(item);
                 provisions[need] = 'ate';
@@ -1503,22 +1526,18 @@ class RestManager {
             .filter((user) => user?.active && !user.isGM && actor.testUserPermission?.(user, 'OWNER'))
             .map((user) => user.id);
         if (!userIds.length) return;
-        const payload = {
-            userIds,
-            text: `The GM said no to ${name} as ${need === 'water' ? 'water' : 'food'} for ${actor.name}. Choose something else on the rest card.`
-        };
-        // Broadcast and filtered on arrival: the text is no secret, and the wrapper has no
-        // targeted send for a registered function.
-        const socket = SocketManager.getSocket();
-        Promise.resolve(socket?.executeForOthers?.(this.PROVISION_DENIED_NOTICE, payload)).catch((error) => {
+        // Blacksmith's targeted toast: broadcast, and rendered only on the listed clients.
+        // The text is no secret, which that relay requires.
+        Promise.resolve(sendToastToUsers({
+            title: 'The GM said no',
+            subtitle: `${name} is not ${need === 'water' ? 'water' : 'food'} for ${actor.name}. Choose something else on the rest card.`,
+            icon: 'fa-solid fa-ban',
+            duration: 10,
+            moduleId: 'blacksmith-core',
+            stackKey: 'blacksmith-rest-denied'
+        }, userIds)).catch((error) => {
             postConsoleAndNotification(MODULE.NAME, `Rest: Could not tell ${actor.name}'s players about the refusal`, error, false, false);
         });
-    }
-
-    /** Arrives on every client; shown only to the players it names. */
-    static _showDenied({ userIds, text } = {}) {
-        if (!Array.isArray(userIds) || !userIds.includes(game.user?.id) || !text) return;
-        ui.notifications?.warn(String(text));
     }
 
     /** Add an allowed item to its list, through the same writer the Provisions tab uses. */

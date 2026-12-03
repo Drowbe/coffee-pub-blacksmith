@@ -39,8 +39,17 @@ import { registerWindow } from './api-windows.js';
 import { postBeforeCard } from './cards-rest.js';
 import { PartyAPI } from './api-party.js';
 import { scanProvisions, saveProvisions } from './utility-rest-provisions.js';
+import { ToastAPI } from './api-toast.js';
 
 const APP_ID = 'blacksmith-rest-window';
+
+/**
+ * Tell this client something. Blacksmith's toast, never Foundry's notification bar:
+ * the suite speaks to players through its own surface.
+ */
+function notify(subtitle, { icon = 'fa-solid fa-triangle-exclamation' } = {}) {
+    ToastAPI.show({ title: 'Rest', subtitle, icon, duration: 6, moduleId: 'blacksmith-core', stackKey: 'blacksmith-rest' });
+}
 
 export class RestWindow extends BlacksmithToolWindowBaseV2 {
 
@@ -671,7 +680,7 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
         const uuid = button?.dataset?.uuid;
         const item = uuid ? await fromUuid(uuid).catch(() => null) : null;
         if (!item?.sheet) {
-            ui.notifications?.warn('That item could not be found. Scan Inventories to look again.');
+            notify('That item could not be found. Scan Inventories to look again.');
             return;
         }
         item.sheet.render(true);
@@ -694,7 +703,7 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
 
         const saved = await saveProvisions(decisions);
         if (!saved) return;
-        ui.notifications?.info(`Provisions saved: ${saved.food.length} food, ${saved.water.length} water.`);
+        notify(`Provisions saved: ${saved.food.length} food, ${saved.water.length} water.`, { icon: 'fa-solid fa-circle-info' });
         this._scanProvisions();
     }
 
@@ -719,7 +728,7 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
 
         const uuids = [...root.querySelectorAll('input[name="rest-member"]:checked')].map((box) => box.value);
         if (!uuids.length) {
-            ui.notifications?.warn('Nobody is selected to rest.');
+            notify('Nobody is selected to rest.');
             return;
         }
 
@@ -776,7 +785,7 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
         }
 
         if (!posted) {
-            ui.notifications?.warn('No rest cards could be posted.');
+            notify('No rest cards could be posted.');
             return;
         }
 
@@ -787,7 +796,7 @@ export class RestWindow extends BlacksmithToolWindowBaseV2 {
     /** Open the window, reusing the instance if it is already up. */
     static open() {
         if (!game.user?.isGM) {
-            ui.notifications?.warn('Only a GM can start a rest.');
+            notify('Only a GM can start a rest.');
             return null;
         }
 
