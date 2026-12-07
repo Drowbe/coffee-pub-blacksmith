@@ -383,8 +383,13 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    margin-bottom: 2px;
-    color: var(--blacksmith-tool-text-muted);
+    margin-bottom: 3px;
+    padding: 3px 6px;
+    /* The same scrim the card's title row sits on, a little heavier: the name runs over the scene's picture, and
+       the muted text colour alone was lost against a busy map. */
+    border-radius: var(--blacksmith-radius-md);
+    background: color-mix(in srgb, var(--blacksmith-tool-scrim) 55%, transparent);
+    color: var(--blacksmith-tool-text);
     font-size: 0.85em;
 }
 
