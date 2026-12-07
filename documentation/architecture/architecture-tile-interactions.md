@@ -1,0 +1,44 @@
+# Tile Interactions Architecture
+
+**Audience:** contributors to the Blacksmith codebase.
+
+How a player uses a tile, and why it is built on the tile rather than on a region or a pin. The public surface is in [api-tile-interactions.md](../api/api-tile-interactions.md).
+
+## Why the tile
+
+A region does not follow a tile (a region attaches to a token only), so moving or copying an object meant moving or copying two things. A pin is DOM over the canvas, so it shows through fog and draws over tokens. A flag on the tile moves, copies and exports with it, and the art keeps Foundry's own lighting, fog and hiding.
+
+## Files
+
+| File | Holds |
+|---|---|
+| `scripts/api-tile-interactions.js` | The behaviour registry, the record on the tile, reset |
+| `scripts/manager-tile-interactions.js` | Click, reach, roll, running behaviours, the cue, the GM's buttons |
+| `scripts/manager-tile-behaviors.js` | Blacksmith's behaviours, registered through the public API |
+| `scripts/window-tile-interaction.js` | The editor |
+| `scripts/utility-roll-choices.js` | The roll dropdown, shared with the Request a Roll region behaviour |
+
+## The record
+
+`flags.coffee-pub-blacksmith.interaction` on the TileDocument: the trigger and roll settings, `used`, and `behaviors`, an array of `{ id, type, settings, state }`. The array is replaced whole on every write. `preCreateTile` clears `used` and every `state`, so a copy starts unused.
+
+## A use
+
+1. The player's client hit-tests the double-click, picks the token, and asks the GM (`gmRequest` op).
+2. The GM's client re-checks the tile, the ownership and the reach.
+3. With a roll, it asks that user (`askUser`), whose client opens `rolls.promptRoll` and returns the total. The GM compares it with the DC.
+4. It runs the behaviours in order and writes `used` and the states.
+
+The request returns before the roll, so it does not time out while the player decides.
+
+## Platform facts it rests on
+
+- Players get no pointer events on tiles, so `dblclick`, `pointermove` and `pointerdown` are read from the window and filtered to `canvas.app.view`. Hit-testing uses `mesh.containsCanvasPoint`, which ignores transparent art.
+- Foundry's `setCursor` writes the canvas cursor only when its mode changes, so the hand pointer is re-applied on each move, one frame later, and the canvas's own style is put back on leaving.
+- Foundry 14 places a tile by its texture anchor, 13 by its top-left corner (`tileBox`).
+- With core's Left-Click to Release Objects on, the first click of a double-click drops the token selection, so it is recorded on `pointerdown`.
+- The cue is an additive copy of the tile's texture in `canvas.interface`, which fog does not mask. It is drawn only where `canvas.visibility.testVisibility` passes, which returns false for a player on a scene without token vision, so that case is tested first.
+
+## Limits
+
+Reach ignores tile rotation and elevation. The cue draws above a token standing on the tile.

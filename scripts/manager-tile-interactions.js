@@ -1,0 +1,412 @@
+// ==================================================================
+// ===== MANAGER-TILE-INTERACTIONS.JS ===============================
+// ==================================================================
+//
+// Using a tile: the double-click, the cue that says it can be used, the roll, and running its behaviours.
+// The record and the registry are api-tile-interactions.js.
+//
+//   - Foundry gives a player no gesture on a tile (tiles are interactive on the GM's Tiles layer only), so the
+//     pointer is read off the canvas element and hit-tested against the tiles that have an interaction.
+//   - The player's client only asks. The GM's client re-checks everything and does every write, so two players
+//     cannot both take the same thing. Reach is worked out from documents, because the GM may be elsewhere.
+//   - A required roll opens the roll window on that player's screen, with no chat card.
+//   - The cue is drawn above the map, where fog does not cover it, so it is only drawn where the tile is seen.
+//
+// See documentation/architecture/architecture-tile-interactions.md.
+
+import { MODULE } from './const.js';
+import { postConsoleAndNotification } from './api-core.js';
+import { GMRequestAPI } from './api-gm-request.js';
+import { sendToastToUsers, ToastManager } from './api-toast.js';
+import { HookManager } from './manager-hooks.js';
+import { TileInteractionsAPI, TileInteractionsRegistry } from './api-tile-interactions.js';
+import { openTileInteractionWindow } from './window-tile-interaction.js';
+import { resolveRoll } from './utility-roll-choices.js';
+
+const USE_OP = `${MODULE.ID}.useTile`;
+const ROLL_OP = `${MODULE.ID}.useTileRoll`;
+
+/** How long the GM's client waits on an open roll window. */
+const ROLL_TIMEOUT_MS = 300000;
+const _rolling = new Set();
+const _busy = new Set();
+
+const log = (message, error) => postConsoleAndNotification(MODULE.NAME, `Tile interactions: ${message}`, error, false, false);
+const gmIds = () => game.users.filter((user) => user.isGM && user.active).map((user) => user.id);
+
+function toast(userIds, title, subtitle, icon = 'fa-solid fa-hand-pointer', duration = 6) {
+    sendToastToUsers({ title, subtitle, icon, duration }, [...new Set(userIds)]);
+}
+
+/** A setup problem, which is the GM's to hear about and not the player's. */
+const tellGM = (problem) => toast(gmIds(), 'Tile interactions', problem, 'fa-solid fa-triangle-exclamation', 10);
+
+/** The tile's interaction, if it can be used right now. */
+function usable(tile) {
+    const data = TileInteractionsAPI.get(tile);
+    return data && !tile.hidden && !(data.once && data.used) ? data : null;
+}
+
+// ===== REACH =====
+
+/** A tile's box on the map. Foundry 14 places a tile by its anchor, 13 by its corner. Rotation is ignored. */
+function tileBox(tile) {
+    const anchored = game.release.generation >= 14;
+    const left = anchored ? tile.x - (tile.texture.anchorX * tile.width) : tile.x;
+    const top = anchored ? tile.y - (tile.texture.anchorY * tile.height) : tile.y;
+    return { left, top, right: left + tile.width, bottom: top + tile.height };
+}
+
+/** Reach 1 is touching or beside the tile: less than that many squares of clear ground between the two. */
+function inReach(token, tile, reach) {
+    if (token.parent !== tile.parent) return false;
+    if (reach === null) return true;
+    const size = token.parent.grid.size;
+    const box = tileBox(tile);
+    const right = token.x + (token.width * (token.parent.grid.sizeX ?? size));
+    const bottom = token.y + (token.height * (token.parent.grid.sizeY ?? size));
+    const gap = Math.max(0, box.left - right, token.x - box.right, box.top - bottom, token.y - box.bottom);
+    return gap < reach * size;
+}
+
+// ===== THE GM'S SIDE =====
+
+/** Run the behaviours in order, then record the use. */
+async function perform(tile, token, user) {
+    if (_busy.has(tile.uuid)) return;
+    _busy.add(tile.uuid);
+    try {
+        // Asked again here: a roll takes time, and someone else may have got there first.
+        const data = usable(tile);
+        if (!data) return toast([user.id], 'Nothing left', 'Someone else got there first.');
+
+        const summaries = [];
+        let ran = 0;
+        for (const behavior of data.behaviors) {
+            const entry = TileInteractionsRegistry.entry(behavior.type);
+            const settings = entry ? TileInteractionsRegistry.settings(behavior.type, behavior.settings) : null;
+            if (!settings) {
+                tellGM(`${behavior.type} is not available, so it was skipped.`);
+                continue;
+            }
+            let result;
+            try {
+                result = await entry.run({ tile, token, actor: token.actor, user, settings, state: behavior.state, notifyGM: tellGM });
+            } catch (error) {
+                log(`${behavior.type} threw`, error);
+                tellGM(`${behavior.type} failed. See the console.`);
+                break;
+            }
+            if (result === false) break;
+            ran += 1;
+            if (result?.summary) summaries.push(result.summary);
+        }
+        if (!ran) return;
+
+        // A behaviour may have removed the tile.
+        const current = tile.parent?.tiles.has(tile.id) ? TileInteractionsAPI.get(tile) : null;
+        if (current) await TileInteractionsAPI.set(tile, { ...current, behaviors: data.behaviors, used: data.once });
+        if (summaries.length) toast([user.id, ...gmIds()], token.name, summaries.join(', '));
+    } finally {
+        _busy.delete(tile.uuid);
+    }
+}
+
+/** Ask the player for the roll, and go on only if it meets the DC. A failure can be tried again. */
+async function rollThenPerform(tile, token, user, data) {
+    const roll = resolveRoll(data.roll, data.dice);
+    const dc = data.dc ?? roll?.quick?.dc ?? null;
+    if (!roll?.value) return tellGM('Its roll is missing (a deleted Quick Roll, or an empty dice formula).');
+    if (dc === null) return tellGM('It asks for a roll but has no DC.');
+
+    const key = `${tile.uuid}|${token.id}`;
+    if (_rolling.has(key)) return toast([user.id], 'Already rolling', 'The roll window is open.', 'fa-solid fa-dice-d20');
+    _rolling.add(key);
+    try {
+        const answer = await GMRequestAPI.askUser(user.id, ROLL_OP, {
+            tokenUuid: token.uuid, type: roll.type, value: roll.value, dc, title: roll.quick?.rollTitle || null
+        }, { timeout: ROLL_TIMEOUT_MS });
+        if (!answer?.ok) {
+            if (answer?.code !== GMRequestAPI.CODES.TIMEOUT) tellGM(`Could not get a roll for ${token.name} (${answer?.code ?? 'no answer'}).`);
+            return;
+        }
+        // Closed without rolling: nothing is decided.
+        if (!Number.isFinite(answer.total)) return;
+        if (answer.total < dc) return toast([user.id, ...gmIds()], 'No luck', `${token.name} came up empty (${answer.total}).`, 'fa-solid fa-xmark');
+        await perform(tile, token, user);
+    } finally {
+        _rolling.delete(key);
+    }
+}
+
+/** The op. Everything in the payload came from a client, so all of it is checked again. */
+async function handleUse({ tileUuid, tokenUuid } = {}, user) {
+    const tile = await fromUuid(tileUuid);
+    const token = await fromUuid(tokenUuid);
+    if (tile?.documentName !== 'Tile' || token?.documentName !== 'Token') return { ok: false };
+    const data = usable(tile);
+    if (!data || !token.actor?.testUserPermission(user, 'OWNER') || !inReach(token, tile, data.reach)) return { ok: false };
+
+    // Not awaited past here: a roll takes as long as the player does, and the request does not wait.
+    const work = data.roll === 'none' ? perform(tile, token, user) : rollThenPerform(tile, token, user, data);
+    work.catch((error) => log('use failed', error));
+    return { ok: true };
+}
+
+// ===== THE PLAYER'S SIDE =====
+
+/** The user op: open the roll window here and hand back the total, or null if it was closed. */
+async function handleRoll({ tokenUuid, type, value, dc, title } = {}) {
+    const token = await fromUuid(tokenUuid);
+    if (!token?.actor) return { ok: false };
+    const result = await game.modules.get(MODULE.ID).api.rolls.promptRoll({ actor: token.actor, tokenId: token.id, type, value, dc, title });
+    return { ok: true, total: result?.roll?.total ?? null };
+}
+
+/** Whether this user can currently see a tile on the viewed scene. */
+function canSee(tile) {
+    const mesh = tile.object?.mesh;
+    if (!mesh?.visible || tile.hidden) return false;
+    if (game.user.isGM || !canvas.scene.tokenVision) return true;
+    const bounds = mesh.canvasBounds;
+    const centre = { x: bounds.x + (bounds.width / 2), y: bounds.y + (bounds.height / 2), elevation: tile.elevation };
+    return canvas.visibility.testVisibility(centre, { tolerance: Math.min(bounds.width, bounds.height) / 4 });
+}
+
+// Which tiles on the viewed scene can be used. Re-read twice a second, not every frame.
+let _list = { at: 0, entries: [] };
+function usableTiles() {
+    if (performance.now() - _list.at > 500) {
+        const entries = [];
+        for (const tile of canvas.scene.tiles) {
+            const data = usable(tile);
+            if (data) entries.push({ tile, data });
+        }
+        _list = { at: performance.now(), entries };
+    }
+    return _list.entries;
+}
+
+/** The topmost usable tile under a point, or null. Transparent parts of its art do not count. */
+function tileAt(point) {
+    return usableTiles()
+        .filter(({ tile }) => canSee(tile) && tile.object.mesh.containsCanvasPoint(point))
+        .sort((a, b) => (b.tile.elevation - a.tile.elevation) || (b.tile.sort - a.tile.sort))[0] ?? null;
+}
+
+/** The tile this pointer event is using. A token under the pointer keeps its own gestures. */
+function tileUnder(event) {
+    if (!canvas?.ready || event.target !== canvas.app.view) return null;
+    if (canvas.activeLayer !== canvas.tokens || canvas.tokens.hover) return null;
+    return tileAt(canvas.canvasCoordinatesFromClient({ x: event.clientX, y: event.clientY }));
+}
+
+// With core's "Left-Click to Release Objects" on, the first click of the double-click lands on bare map and
+// drops the selection before `dblclick` fires. So the selection is noted as the button goes down.
+let _selection = { tokens: [], at: 0 };
+
+function onPointerDown(event) {
+    if (event.button !== 0 || !canvas?.ready || event.target !== canvas.app.view) return;
+    const tokens = canvas.tokens.controlled.map((token) => token.document);
+    if (tokens.length) _selection = { tokens, at: Date.now() };
+}
+
+const selectedTokens = () => canvas.tokens.controlled.length
+    ? canvas.tokens.controlled.map((token) => token.document)
+    : (Date.now() - _selection.at < 1000 ? _selection.tokens.filter((token) => token.parent === canvas.scene) : []);
+
+/**
+ * The token that uses the tile, or why there is none. A selected one first. Otherwise a player's own (their
+ * character ahead of the rest), and for a GM the one player character in reach, since a GM owns everything.
+ * @returns {{ token: TokenDocument|null, problem?: string }}
+ */
+function reachingToken(tile, reach) {
+    const reaches = (token) => token.actor?.isOwner && inReach(token, tile, reach);
+    const selected = selectedTokens();
+    const chosen = selected.find(reaches);
+    if (chosen) return { token: chosen };
+
+    const others = canvas.tokens.placeables.map((token) => token.document).filter(reaches);
+    if (!game.user.isGM) {
+        const own = others.find((token) => token.actor === game.user.character) ?? others[0];
+        return own ? { token: own } : { token: null, problem: 'Move your character closer.' };
+    }
+    if (selected.length) return { token: null, problem: `${selected[0].name} is not close enough.` };
+    const characters = others.filter((token) => token.actor.hasPlayerOwner);
+    if (characters.length === 1) return { token: characters[0] };
+    return { token: null, problem: characters.length ? 'Several characters are in reach. Select one.' : 'No character is close enough. Select a token that is.' };
+}
+
+async function onDoubleClick(event) {
+    if (event.button !== 0) return;
+    const found = tileUnder(event);
+    if (!found) return;
+
+    const { token, problem } = reachingToken(found.tile, found.data.reach);
+    if (!token) {
+        ToastManager.show({ title: 'Out of reach', subtitle: problem, icon: 'fa-solid fa-hand-pointer', duration: 5 });
+        return;
+    }
+    const answer = await GMRequestAPI.request(USE_OP, { tileUuid: found.tile.uuid, tokenUuid: token.uuid });
+    if (answer?.code === GMRequestAPI.CODES.NO_ACTIVE_GM) {
+        ToastManager.show({ title: 'No GM connected', subtitle: 'This needs a GM in the world.', icon: 'fa-solid fa-hand-pointer', duration: 5 });
+    }
+}
+
+// ===== THE CUE =====
+
+let _hovered = null;
+let _pointerSet = false;
+let _moveQueued = null;
+const _sprites = new Map();
+
+/** Show the hand pointer over a tile that advertises itself, and give the canvas its own cursor back after. */
+function applyPointer(found) {
+    _hovered = found && found.data.cue !== 'none' ? found.tile.id : null;
+    if (!canvas?.app?.view) return;
+    if (_hovered) {
+        canvas.app.view.style.cursor = 'var(--cursor-pointer)';
+        _pointerSet = true;
+    } else if (_pointerSet) {
+        const events = canvas.app.renderer.events;
+        canvas.app.view.style.cursor = events.cursorStyles[events.currentCursor] ?? '';
+        _pointerSet = false;
+    }
+}
+
+// Once a frame, and after the canvas has set its own cursor for the same move.
+function onPointerMove(event) {
+    const queued = _moveQueued !== null;
+    _moveQueued = event;
+    if (queued) return;
+    requestAnimationFrame(() => {
+        const latest = _moveQueued;
+        _moveQueued = null;
+        applyPointer(tileUnder(latest));
+    });
+}
+
+function clearSprites(keep = new Set()) {
+    for (const [id, sprite] of _sprites) {
+        if (keep.has(id)) continue;
+        if (!sprite.destroyed) sprite.destroy();
+        _sprites.delete(id);
+    }
+}
+
+/** A light copy of the tile's art over itself: steady on hover, pulsing for a tile that always shimmers. */
+function drawCues() {
+    if (!canvas?.ready) return;
+    const shown = new Set();
+    const pulse = Math.max(0, Math.sin(performance.now() / 600)) ** 2;
+    for (const { tile, data } of usableTiles()) {
+        const hovered = tile.id === _hovered;
+        if (!hovered && data.cue !== 'always') continue;
+        if (!canSee(tile)) continue;
+        const mesh = tile.object.mesh;
+        if (!mesh.texture || mesh.texture.valid === false) continue;
+
+        let sprite = _sprites.get(tile.id);
+        if (!sprite || sprite.destroyed) {
+            sprite = canvas.interface.addChild(new PIXI.Sprite(mesh.texture));
+            sprite.blendMode = PIXI.BLEND_MODES.ADD;
+            sprite.eventMode = 'none';
+            _sprites.set(tile.id, sprite);
+        }
+        sprite.texture = mesh.texture;
+        sprite.position.copyFrom(mesh.position);
+        sprite.anchor.copyFrom(mesh.anchor);
+        sprite.scale.copyFrom(mesh.scale);
+        sprite.rotation = mesh.rotation;
+        sprite.alpha = hovered ? 0.35 : 0.3 * pulse;
+        shown.add(tile.id);
+    }
+    clearSprites(shown);
+}
+
+let _ticking = false;
+function startCues() {
+    _list = { at: 0, entries: [] };
+    if (_ticking || !canvas?.app?.ticker) return;
+    canvas.app.ticker.add(drawCues);
+    _ticking = true;
+}
+
+// ===== THE GM'S CONTROLS =====
+
+const rootOf = (html) => html instanceof HTMLElement ? html : html?.[0];
+
+/** A button on the tile's config window, beside Update. */
+function injectConfigButton(app, html) {
+    const tile = app.document;
+    const submit = rootOf(html)?.querySelector('button[type="submit"]');
+    if (!game.user?.isGM || !tile?.id || !submit || submit.parentElement.querySelector('.blacksmith-tile-interaction-open')) return;
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'blacksmith-tile-interaction-open';
+    button.innerHTML = '<i class="fa-solid fa-hand-pointer"></i> Interactions';
+    button.addEventListener('click', (event) => {
+        event.preventDefault();
+        openTileInteractionWindow(tile);
+    });
+    submit.before(button);
+}
+
+/** A button on the tile's right-click HUD, lit when the tile has an interaction. */
+function injectHudButton(app, html) {
+    const tile = app.document ?? app.object?.document;
+    const column = rootOf(html)?.querySelector('.col.right');
+    if (!game.user?.isGM || !tile || !column || column.querySelector('.blacksmith-tile-interaction-open')) return;
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `control-icon blacksmith-tile-interaction-open${TileInteractionsAPI.get(tile) ? ' active' : ''}`;
+    button.dataset.tooltip = 'Tile interactions';
+    button.setAttribute('aria-label', 'Tile interactions');
+    button.innerHTML = '<i class="fa-solid fa-hand-pointer" inert></i>';
+    button.addEventListener('click', (event) => {
+        event.preventDefault();
+        openTileInteractionWindow(tile);
+    });
+    column.append(button);
+}
+
+/** A pasted or duplicated tile starts unused. */
+function startUnused(tile) {
+    const data = TileInteractionsAPI.get(tile);
+    if (!data) return;
+    data.used = false;
+    for (const behavior of data.behaviors) behavior.state = {};
+    tile.updateSource({ [`flags.${MODULE.ID}.interaction`]: data });
+}
+
+const hook = (name, description, callback) => HookManager.registerHook({
+    name, description: `Tile interactions: ${description}`, context: 'tile-interactions', priority: 3, callback
+});
+
+export class TileInteractionManager {
+    /** Called once from `ready`, after the GM request envelope is installed. */
+    static initialize() {
+        GMRequestAPI.registerOp({ op: USE_OP, handler: handleUse, module: MODULE.ID });
+        GMRequestAPI.registerUserOp({ op: ROLL_OP, handler: handleRoll, module: MODULE.ID });
+
+        // Capture, so this runs before the canvas acts on the same press.
+        window.addEventListener('pointerdown', onPointerDown, true);
+        window.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('dblclick', (event) => {
+            onDoubleClick(event).catch((error) => log('double-click failed', error));
+        });
+
+        hook('renderTileConfig', 'add the editor button to the tile config', injectConfigButton);
+        hook('renderTileHUD', 'add the editor button to the tile HUD', injectHudButton);
+        hook('preCreateTile', 'a copied tile starts unused', startUnused);
+        hook('canvasReady', 'start drawing cues', startCues);
+        hook('canvasTearDown', 'drop the cues with the scene', () => {
+            clearSprites();
+            _list = { at: 0, entries: [] };
+            _hovered = null;
+        });
+        if (canvas?.ready) startCues();
+    }
+}

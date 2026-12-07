@@ -1,0 +1,94 @@
+# Tile Interactions API
+
+**Audience:** module authors who want something to happen when a player uses an object on the map.
+
+A GM gives a tile an interaction; a player double-clicks the tile. Blacksmith handles the click, the reach, the cue, an optional roll, the editor and the storage. A module adds the part that is its own: a behaviour.
+
+Access it at `game.modules.get('coffee-pub-blacksmith').api.tileInteractions`.
+
+## Registering a behaviour
+
+```javascript
+Hooks.once('init', () => {
+  game.modules.get('coffee-pub-blacksmith').api.tileInteractions.registerBehavior({
+    moduleId: 'my-module',
+    name: 'openShop',
+    label: 'Open Shop',
+    icon: 'fa-solid fa-shop',
+    fields: (fields) => ({
+      merchant: new fields.DocumentUUIDField({
+        type: 'Actor',
+        label: 'my-module.openShop.merchant.label',
+        hint: 'my-module.openShop.merchant.hint'
+      })
+    }),
+    run: async ({ user, settings, notifyGM }) => {
+      if (!settings.merchant) {
+        notifyGM('Open Shop has no merchant.');
+        return false;
+      }
+      await openShopFor(user, settings.merchant);
+    }
+  });
+});
+```
+
+Nothing is declared in `module.json`, and a behaviour may be registered at any time. The editor draws its form from `fields`; give each a `label` and `hint` that are localization keys.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `moduleId` | string | Your module id. Required |
+| `name` | string | Lower camel case. The type is `<moduleId>.<name>`. Required |
+| `label` | string | Its name in the editor. A localization key is localized. Required |
+| `icon` | string | Font Awesome classes |
+| `fields` | `(fields) => schema` | Receives `foundry.data.fields`. Required |
+| `run` | `async (context)` | Does the thing. Required |
+| `reset` | `async (context)` | Puts back what `run` changed. Return true if it changed anything |
+
+Returns the type. Throws a `TypeError` on a bad spec and an `Error` for a type already registered.
+
+## run
+
+`run` is called on the active GM's client only. To show something to the player who used the tile, send it to them, for instance with `api.gmRequest.askUser`.
+
+| Context | Meaning |
+|---|---|
+| `tile` | The TileDocument used. Its scene may not be the one the GM is viewing |
+| `token`, `actor` | Who used it |
+| `user` | The player who double-clicked |
+| `settings` | This behaviour's settings, as a data model of your `fields` |
+| `state` | A plain object kept with this behaviour on the tile. Change it in `run`, read it in `reset` |
+| `notifyGM(message)` | Report a setup problem to the GMs |
+
+A tile's behaviours run in the order the GM added them. Return `false` to stop the ones after yours; if nothing ran before it, the tile is not used up. Return `{ summary: 'opened the shop' }` to have it shown to the player and the GM after the character's name. A thrown error is logged and stops the chain.
+
+`reset` receives `tile`, `settings` and `state`. The state is cleared afterwards.
+
+## Reading and writing a tile
+
+| Method | Meaning |
+|---|---|
+| `getBehaviorTypes()` | Every registered behaviour: `{ type, moduleId, label, icon }` |
+| `get(tile)` | A copy of the tile's interaction, or null |
+| `set(tile, data)` | Write it. No behaviours removes it. GM only |
+| `reset(tile)` | Make it unused and restore what its behaviours changed. Returns `{ reenabled, restored }`. GM only |
+
+```javascript
+await api.tileInteractions.set(tile, {
+  reach: 1,          // squares; null for anywhere on the scene
+  cue: 'hover',      // 'hover', 'always' or 'none'
+  roll: 'none',      // or 'skill:prc', 'save:dex', 'ability:str', 'dice', 'quick:<id>'
+  dice: '',
+  dc: null,
+  once: true,
+  behaviors: [{ type: 'coffee-pub-blacksmith.gatherItems', settings: { items: [item.uuid], quantity: 1 } }]
+});
+```
+
+## Behaviours Blacksmith registers
+
+| Type | Settings | What it does |
+|---|---|---|
+| `coffee-pub-blacksmith.gatherItems` | `items`, `quantity` | Puts the items into the character's inventory. Stops the chain if none could be given |
+| `coffee-pub-blacksmith.playSound` | `sound`, `volume` | Plays the sound for the table |
+| `coffee-pub-blacksmith.tileVisibility` | `tile`, `action` | Shows, hides or flips this tile or another. A reset restores it |

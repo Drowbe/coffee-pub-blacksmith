@@ -23,17 +23,6 @@ nobody reads.
 
 ---
 
-## Tile Interactions
-
-### Put clickable behaviours on tiles, replacing the Gather Item region behaviour
-
-A chest or puzzle piece should carry its own behaviour when moved or copied, and show that it can be used.
-Design and order of work in [plan-tile-interactions.md](plans/plan-tile-interactions.md). Touches
-`scripts/manager-gather.js` and `scripts/manager-region-behaviors.js`. Do not release the region version first.
-Verify: in Foundry with a player client, from a testing document written with the change.
-
----
-
 ## Request a Roll
 
 ### Decide which quick rolls ship as defaults

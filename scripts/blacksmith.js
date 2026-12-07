@@ -158,7 +158,9 @@ import { TokenInteractionsAPI } from './api-token-interactions.js';
 import { InventoryAPI } from './api-inventory.js';
 import { EquipLocationsAPI } from './api-equip-locations.js';
 import { GMRequestAPI } from './api-gm-request.js';
-import { GatherManager } from './manager-gather.js';
+import { TileInteractionManager } from './manager-tile-interactions.js';
+import { TileInteractionsAPI } from './api-tile-interactions.js';
+import { registerTileBehaviors } from './manager-tile-behaviors.js';
 import { PartyAPI } from './api-party.js';
 import { NpcScalingAPI } from './api-npc-scaling.js';
 import { registerHandlebarsHelpers } from './utility-handlebars.js';
@@ -697,7 +699,7 @@ Hooks.once('ready', async () => {
         // leaves verified caller identity unavailable.
         LoadingProgressManager.logActivity("Initializing GM request envelope...");
         GMRequestAPI.initialize();
-        GatherManager.initialize();
+        TileInteractionManager.initialize();
         
         // Register the Blacksmith hook (after HookManager is initialized)
         LoadingProgressManager.logActivity("Registering hooks...");
@@ -1343,6 +1345,7 @@ Hooks.once('init', async function() {
         dialog: DialogAPI,
         callout: CalloutAPI,
         regions: RegionsAPI,
+        tileInteractions: TileInteractionsAPI,
         entityList: EntityListAPI,
         quantitySplit: QuantitySplitAPI,
         campaign: CampaignAPI,
@@ -1411,6 +1414,7 @@ Hooks.once('init', async function() {
     });
     // After module.api exists and still inside `init`: a region behaviour registered later breaks token moves.
     registerRegionBehaviors();
+    registerTileBehaviors();
     if (MenuBar) {
         Object.assign(module.api, {
             registerMenubarTool: MenuBar.registerMenubarTool.bind(MenuBar),

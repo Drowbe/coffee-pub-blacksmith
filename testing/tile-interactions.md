@@ -1,0 +1,20 @@
+# Testing: tile interactions
+
+**Audience:** us.
+
+Scope: `api-tile-interactions.js`, `manager-tile-interactions.js`, `manager-tile-behaviors.js`, `window-tile-interaction.js`. Nothing here has run in Foundry. Remove an item when it passes, and delete this file when it is empty. Needs a GM client and a player client.
+
+1. Editor. On the Tiles layer, right-click a chest tile and press the hand button; also open the tile's config and press **Interactions**. Expected: the same window each time, with Trigger, Roll and Add a behavior.
+2. Add and save. Add Gather Items (two items), Play Sound, and Show or Hide Tile (Hide it, tile empty). Type values, add another behavior and remove it. Expected: typed values survive. Save and reopen: everything is as it was, and the HUD button is lit.
+3. Hover. As a player on the Token layer, move over the chest. Expected: a hand pointer and the art brightens, lined up with the tile; both go when the pointer leaves. Transparent corners of the art do not react.
+4. Use. With the character beside the chest, double-click. Expected: both items arrive, the table hears the sound, the tile hides, and the player and GM see one toast.
+5. Reach. From two squares away with Reach 1. Expected: Out of reach. From diagonally adjacent: it works. With Reach empty: it works from across the map.
+6. Reset. Press Reset in the editor. Expected: the tile is visible again and usable.
+7. Shimmer and fog. Set Cue to Always. Expected: a slow pulse. Move the character where the chest cannot be seen (behind a wall, in darkness): no shimmer and no pointer. Set Cue to None: no shimmer or pointer, and double-click still works.
+8. Roll. Choose a skill and a DC. Expected: the roll window opens for that player only, headed with the skill, and nothing goes to chat. Under the DC: No luck, and it can be retried. At or over: the behaviors run.
+9. Move and copy. Move the tile, then copy and paste a used one. Expected: the moved tile still works where it is now, and the copy has the same settings and is unused.
+10. Two players. With a roll and Only once, both open the roll window and both pass. Expected: one gets the items; the other is told someone else got there first.
+11. Failure. Gather Items with no items, followed by Play Sound. Expected: the GM is told, no sound, and the tile is still unused.
+12. Not stolen. Double-click a token standing on the tile (its sheet opens), and double-click the tile as the GM on the Tiles layer (tile config opens). Expected: nothing is gathered.
+13. GM elsewhere. With the GM viewing another scene, a player uses a tile. Expected: it works.
+14. Another module's behavior. In the console after reload, `api.tileInteractions.registerBehavior({ moduleId: 'coffee-pub-merchant', name: 'test', label: 'Test', fields: (f) => ({ note: new f.StringField() }), run: ({ settings }) => ({ summary: `said ${settings.note}` }) })`, add it to a tile and use it. Expected: it is in the Add list, its field is drawn, and the toast shows the note. Reload without registering it: the editor says it is not active and keeps it.

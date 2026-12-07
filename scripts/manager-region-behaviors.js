@@ -15,8 +15,6 @@
 //   Post to Chat     A token walks in, and read-aloud text is posted to chat as a card (`api.chatCards`).
 //   Change Movement  A token enters, and its movement type becomes swim, fly, crawl and so on, until it leaves.
 //   Party Movement   A token walks in, and the party's movement mode changes: Locked, Combat, Conga and so on.
-//   Gather Item      A tile in the region is double-clicked, and its items go to the character. The one
-//                    behaviour with no region event; what it does is in manager-gather.js.
 //
 // All are declared in module.json under `documentTypes.RegionBehavior`, and registered from `init` by
 // blacksmith.js once `module.api` exists. See documentation/api/api-regions.md.
@@ -25,46 +23,10 @@ import { MODULE } from './const.js';
 import { playSound } from './api-core.js';
 import { HookManager } from './manager-hooks.js';
 import { getMovementTypes, setMovementType } from './token-movement.js';
-import { QuickRollsManager } from './manager-quick-rolls.js';
-import { resolveRoll } from './manager-gather.js';
+import { rollChoices, rollField, resolveRoll } from './utility-roll-choices.js';
 
 const L = (key) => `${MODULE.ID}.${key}`;
 const WHO = { player: 'A token a player owns', any: 'Any token' };
-
-/**
- * The tool's own catalog, as one grouped dropdown, alphabetical in its groups and by group: every skill,
- * ability check and saving throw the system defines, the Quick Rolls library, and a dice formula. A value is
- * `type:id` -- `skill:prc`, `save:dex`, `quick:<id>` -- so the pick says both what kind of roll and which.
- *
- * Built each time the form is drawn, so a roll added to the library appears without a reload, and labels are
- * localized. A contested quick roll is left out: it needs two sides, and a region has one token.
- */
-function rollChoices() {
-    const dnd = CONFIG.DND5E ?? {};
-    const entries = [];
-    const add = (group, value, label) => entries.push({ group, value, label: String(label) });
-    const label = (data) => game.i18n.localize(data?.label ?? '');
-
-    for (const [id, data] of Object.entries(dnd.skills ?? {})) add('Skill', `skill:${id}`, label(data));
-    for (const [id, data] of Object.entries(dnd.abilities ?? {})) add('Ability Check', `ability:${id}`, label(data));
-    for (const [id, data] of Object.entries(dnd.abilities ?? {})) add('Saving Throw', `save:${id}`, label(data));
-    add('Saving Throw', 'save:death', 'Death');
-    add('Dice', 'dice', 'Dice formula');
-    for (const roll of QuickRollsManager.all()) {
-        if (roll.mode !== 'contested') add('Quick Roll', `quick:${roll.id}`, roll.label);
-    }
-
-    const byText = (x, y) => x.localeCompare(y, undefined, { sensitivity: 'base' });
-    entries.sort((x, y) => byText(x.group, y.group) || byText(x.label, y.label));
-    return Object.fromEntries(entries.map(({ group, value, label }) => [value, { group, label }]));
-}
-
-/** A dropdown of rolls. */
-// A quick roll is a library entry that can be deleted, and a stale id must not make the whole behaviour
-// invalid on load. Its absence is handled when the behaviour runs.
-const rollField = (fields, options) => new (class extends fields.StringField {
-    _isValidChoice(value) { return value.startsWith('quick:') || super._isValidChoice(value); }
-})(options);
 
 /** The `api` object, read at call time so it is the public surface a satellite would see. */
 const api = () => game.modules.get(MODULE.ID)?.api;
@@ -481,56 +443,6 @@ export function registerRegionBehaviors() {
             ...walkInFields(fields)
         }),
         events: { tokenMoveIn: { run: 'activeGM', handler: toggleTileOnWalkIn } },
-        reset: resetTile
-    });
-
-    regions.registerBehavior({
-        moduleId: MODULE.ID,
-        name: 'gatherItem',
-        label: 'Gather Item',
-        icon: 'fa-solid fa-hand',
-        fields: (fields) => ({
-            tile: new fields.DocumentUUIDField({
-                type: 'Tile', required: false, nullable: true, initial: null,
-                label: L('regionGatherItem-Tile-Label'), hint: L('regionGatherItem-Tile-Hint')
-            }),
-            items: new fields.SetField(new fields.DocumentUUIDField({ type: 'Item' }), {
-                label: L('regionGatherItem-Items-Label'), hint: L('regionGatherItem-Items-Hint')
-            }),
-            quantity: new fields.NumberField({
-                required: true, nullable: false, integer: true, min: 1, initial: 1,
-                label: L('regionGatherItem-Quantity-Label'), hint: L('regionGatherItem-Quantity-Hint')
-            }),
-            sound: new fields.FilePathField({
-                required: false, categories: ['AUDIO'],
-                label: L('regionGatherItem-Sound-Label'), hint: L('regionGatherItem-Sound-Hint')
-            }),
-            volume: new fields.AlphaField({
-                initial: 0.8,
-                label: L('regionGatherItem-Volume-Label'), hint: L('regionGatherItem-Volume-Hint')
-            }),
-            hideTile: new fields.BooleanField({
-                initial: true,
-                label: L('regionGatherItem-HideTile-Label'), hint: L('regionGatherItem-HideTile-Hint')
-            }),
-            once: new fields.BooleanField({
-                initial: true,
-                label: L('regionGatherItem-Once-Label'), hint: L('regionGatherItem-Once-Hint')
-            }),
-            roll: rollField(fields, {
-                required: true, blank: false, initial: 'none',
-                choices: () => ({ none: { label: 'No roll' }, ...rollChoices() }),
-                label: L('regionGatherItem-Roll-Label'), hint: L('regionGatherItem-Roll-Hint')
-            }),
-            dice: new fields.StringField({
-                required: false, blank: true, initial: '',
-                label: L('regionRequestRoll-Dice-Label'), hint: L('regionRequestRoll-Dice-Hint')
-            }),
-            dc: new fields.NumberField({
-                required: false, nullable: true, integer: true, min: 1, initial: null,
-                label: L('regionGatherItem-DC-Label'), hint: L('regionGatherItem-DC-Hint')
-            })
-        }),
         reset: resetTile
     });
 

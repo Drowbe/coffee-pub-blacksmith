@@ -1,0 +1,33 @@
+/* Tile Interactions editor: layout of its own elements only. Everything else is the shared window. */
+
+/* Sections space themselves, so the form adds no gap of its own. The shared body ships no padding. */
+form.blacksmith-tile-interaction-form {
+    gap: 0;
+    padding: 12px;
+}
+
+.blacksmith-tile-interaction-form [data-slot] {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.blacksmith-tile-interaction-remove {
+    margin-left: auto;
+    flex: 0 0 auto;
+    width: auto;
+}
+
+.blacksmith-tile-interaction-add {
+    display: flex;
+    gap: 8px;
+}
+
+.blacksmith-tile-interaction-add select {
+    flex: 1;
+}
+
+.blacksmith-tile-interaction-add button {
+    flex: 0 0 auto;
+    width: auto;
+}
