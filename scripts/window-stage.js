@@ -178,7 +178,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                 : `<button type="button" class="blacksmith-stage-token is-missing" data-action="stage-deploy-one" data-scene-id="${esc(stage.id)}" data-actor-id="${esc(t.id)}" data-tooltip="${esc(t.name)}: no token on this scene. Click to deploy."><span class="blacksmith-stage-token-face">${tokenFace(t)}</span></button>`;
             const rowTokens = [...stage.tokens.actors, ...stage.tokens.npcs].filter((t) => !stage.levels.length || !t.present);
             const tokenRow = stage.tokens.show && rowTokens.length
-                ? `<div class="blacksmith-stage-tokens">${rowTokens.map(tokenButton).join('')}</div>`
+                ? `${stage.levels.length ? '<div class="blacksmith-stage-divider"><span>Not deployed</span></div>' : ''}<div class="blacksmith-stage-tokens">${rowTokens.map(tokenButton).join('')}</div>`
                 : '';
 
             return `

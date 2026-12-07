@@ -437,3 +437,24 @@
     outline-offset: 2px;
     border-radius: var(--blacksmith-radius-md);
 }
+
+/* A line over the tokens still to deploy, on a scene whose placed tokens sit in the lanes above. */
+.blacksmith-stage-tool-window .blacksmith-stage-divider {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    color: var(--blacksmith-tool-text-muted);
+    font-size: 0.75em;
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-divider::before,
+.blacksmith-stage-tool-window .blacksmith-stage-divider::after {
+    content: "";
+    flex: 1 1 auto;
+    border-top: 1px solid var(--blacksmith-tool-divider);
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-divider + .blacksmith-stage-tokens {
+    margin-top: 4px;
+}
