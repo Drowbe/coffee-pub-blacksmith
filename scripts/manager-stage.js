@@ -18,7 +18,13 @@
 //     draw and views its assigned scene. That needs no GM connected, has no timing race with the player's canvas
 //     loading, and is the only client that knows when it is ready. `Scene#view` has no permission check.
 //
-// The state is one world setting, `stageState`: { assignments: { userId: sceneId }, extras: [sceneId], order: [sceneId],
+// A SCENE MAY HAVE LEVELS (Foundry v14): floors of one map, each its own picture, sharing one scene. A person views a scene
+// AND a level of it (`user.viewedLevel`, kept current through the same `userActivity` event), and a pull can name the
+// level (`Scene#pullUsers(users, { level })`). So a card for a scene with more than one level is split into a lane per
+// level, and a hold remembers the level as well as the scene. A scene with one level, and every scene on v13, is exactly
+// as it was: `levelsOf` returns nothing for it.
+//
+// The state is one world setting, `stageState`: { assignments: { userId: sceneId }, levels: { userId: levelId }, extras: [sceneId], order: [sceneId],
 // favorites: [sceneId], sets: [{ id, name, scenes: [sceneId] }], lobbyScene: sceneId | null, lobby: boolean }.
 // `extras` are scenes the GM added to the panel by hand, for a stage nobody is on yet. `order` is the order the GM
 // arranged the cards in; a stage that is not in it goes after the ones that are. `favorites` always sort above the
@@ -47,6 +53,20 @@ const APPLY_DELAY_MS = 400;
 /** If the canvas is still loading when the move is due, try again this often, this many times. */
 const RETRY_DELAY_MS = 1000;
 const MAX_ATTEMPTS = 15;
+
+/**
+ * The levels of a scene worth showing as lanes, top floor first (the order core's own scene navigation uses), or an
+ * empty list. A scene has exactly one level when it was never given more, and v13 has no levels at all, so both read
+ * as "no lanes".
+ * @param {Scene|null|undefined} scene
+ * @returns {Level[]}
+ */
+export function levelsOf(scene) {
+    const levels = scene?.levels;
+    if (!levels || !(levels.size > 1)) return [];
+    const sorted = levels.sorted ?? [...levels].sort((a, b) => a.sort - b.sort);
+    return [...sorted].reverse();
+}
 
 export class StageManager {
     static _initialized = false;
@@ -103,12 +123,19 @@ export class StageManager {
         return this.normalizeState(raw);
     }
 
-    /** @param {*} raw @returns {{assignments: Record<string,string>, extras: string[], order: string[], favorites: string[], sets: {id: string, name: string, scenes: string[]}[], lobbyScene: string|null, lobby: boolean}} */
+    /** @param {*} raw @returns {{assignments: Record<string,string>, levels: Record<string,string>, extras: string[], order: string[], favorites: string[], sets: {id: string, name: string, scenes: string[]}[], lobbyScene: string|null, lobby: boolean}} */
     static normalizeState(raw) {
         const assignments = {};
         if (raw?.assignments && typeof raw.assignments === 'object') {
             for (const [userId, sceneId] of Object.entries(raw.assignments)) {
                 if (typeof userId === 'string' && typeof sceneId === 'string' && sceneId) assignments[userId] = sceneId;
+            }
+        }
+        // The level a hold is on. It only means something beside an assignment, so one without it is dropped.
+        const levels = {};
+        if (raw?.levels && typeof raw.levels === 'object') {
+            for (const [userId, levelId] of Object.entries(raw.levels)) {
+                if (assignments[userId] && typeof levelId === 'string' && levelId) levels[userId] = levelId;
             }
         }
         const extras = Array.isArray(raw?.extras)
@@ -129,7 +156,7 @@ export class StageManager {
             sets.push({ id, name, scenes });
         }
         const lobbyScene = typeof raw?.lobbyScene === 'string' && raw.lobbyScene ? raw.lobbyScene : null;
-        return { assignments, extras, order, favorites, sets, lobbyScene, lobby: raw?.lobby === true };
+        return { assignments, levels, extras, order, favorites, sets, lobbyScene, lobby: raw?.lobby === true };
     }
 
     static async _save(state) {
@@ -140,16 +167,29 @@ export class StageManager {
      * Record that a user belongs on a scene. State only: no pull, no check that the user exists. Assigning a user to
      * the active scene clears the assignment, since the active scene is where everyone lands anyway.
      */
-    static async setAssignment(userId, sceneId) {
+    static async setAssignment(userId, sceneId, levelId = null) {
         const state = this.getState();
-        this._assign(state, userId, sceneId);
+        this._assign(state, userId, sceneId, levelId);
         await this._save(state);
     }
 
-    /** The assignment rule, on a state object that is about to be saved: the active scene (or none) clears the hold. */
-    static _assign(state, userId, sceneId) {
-        if (!sceneId || sceneId === game.scenes?.active?.id) delete state.assignments[userId];
-        else state.assignments[userId] = sceneId;
+    /**
+     * The assignment rule, on a state object that is about to be saved: the active scene (or none) clears the hold.
+     * Except a hold on a level of the active scene other than the one people land on, which is a real place to be held.
+     * A level the scene does not have is no level.
+     */
+    static _assign(state, userId, sceneId, levelId = null) {
+        const scene = sceneId ? game.scenes?.get(sceneId) : null;
+        const level = levelId && scene?.levels?.get(levelId) ? levelId : null;
+        const landsAnyway = !level || (level === scene?.initialLevel?.id);
+        if (!sceneId || (sceneId === game.scenes?.active?.id && landsAnyway)) {
+            delete state.assignments[userId];
+            delete state.levels[userId];
+            return;
+        }
+        state.assignments[userId] = sceneId;
+        if (level) state.levels[userId] = level;
+        else delete state.levels[userId];
     }
 
     // ==============================================================
@@ -173,13 +213,17 @@ export class StageManager {
         const lobbyId = state.lobby ? state.lobbyScene : null;
         const sceneId = lobbyId ?? state.assignments[game.user?.id];
         const scene = sceneId ? game.scenes.get(sceneId) : null;
+        // The level the hold names, if the scene still has it. The lobby is a scene, so it names none.
+        const heldLevel = lobbyId ? null : state.levels[game.user?.id];
+        const levelId = heldLevel && scene?.levels?.get(heldLevel) ? heldLevel : null;
         postConsoleAndNotification(MODULE.NAME, 'Stage manager: load-time move', {
             lobby: state.lobby, lobbyScene: state.lobbyScene, assigned: state.assignments[game.user?.id] ?? null,
-            target: sceneId ?? null, visibleToThisPlayer: !!scene, viewing: canvas.scene?.id ?? null
+            target: sceneId ?? null, level: levelId, visibleToThisPlayer: !!scene, viewing: canvas.scene?.id ?? null
         }, true, false);
         if (lobbyId && scene) this._toastLobby('Lobby mode is on. You are waiting in');
-        if (!scene || scene.id === canvas.scene?.id) return;
-        scene.view();
+        // Already there only when the level matches too: a held player on the right scene and the wrong floor still moves.
+        if (!scene || (scene.id === canvas.scene?.id && (!levelId || levelId === canvas.level?.id))) return;
+        scene.view(levelId ? { level: levelId } : {});
     }
 
     /** Tell this player they are in the lobby. The scene is named by what a player sees for it (navigation name, else name). */
@@ -209,19 +253,22 @@ export class StageManager {
      * another GM is left alone (false).
      * @param {string} userId
      * @param {string} sceneId
+     * @param {string|null} [levelId] - A level of that scene, to put them on that floor. Absent: wherever they would land.
      */
-    static async moveUser(userId, sceneId) {
+    static async moveUser(userId, sceneId, levelId = null) {
         this._requireGM();
         const user = game.users.get(userId);
         const scene = game.scenes.get(sceneId);
         if (!user || !scene) throw new Error('Stage manager: unknown player or scene.');
+        const level = levelId && scene.levels?.get(levelId) ? levelId : null;
+        const viewOptions = level ? { level } : {};
         if (user.isGM) {
             if (user.id !== game.user.id) return false;
-            scene.view();
+            scene.view(viewOptions);
             return true;
         }
-        await this.setAssignment(user.id, scene.id);
-        if (user.active) scene.pullUsers([user]);
+        await this.setAssignment(user.id, scene.id, level);
+        if (user.active) scene.pullUsers([user], viewOptions);
         return true;
     }
 
@@ -239,6 +286,7 @@ export class StageManager {
         this._requireGM();
         const state = this.getState();
         state.assignments = {};
+        state.levels = {};
         await this._save(state);
         const moving = game.users.filter((u) => u.active && !u.isGM);
         const active = game.scenes.active;
@@ -299,11 +347,11 @@ export class StageManager {
         return { actors, npcs, show: actors.length > 0 || npcs.length > 0 };
     }
 
-    /** The GM looks at a stage. Moves only their own view. */
-    static viewStage(sceneId) {
+    /** The GM looks at a stage, or at one of its levels. Moves only their own view. */
+    static viewStage(sceneId, levelId = null) {
         this._requireGM();
         const scene = game.scenes.get(sceneId);
-        if (scene) scene.view();
+        if (scene) scene.view(levelId && scene.levels?.get(levelId) ? { level: levelId } : {});
     }
 
     // ==============================================================
@@ -338,6 +386,7 @@ export class StageManager {
             people.get(user.viewedScene).push({
                 id: user.id,
                 name: user.name,
+                levelId: user.viewedLevel ?? null,
                 isSelf: user.id === game.user.id,
                 portrait: user.character?.img || user.avatar || null,
                 away: AwayManager.get(user.id)
@@ -348,6 +397,15 @@ export class StageManager {
         const ids = new Set([...usable, ...people.keys()]);
         return [...ids].map((id) => {
             const scene = game.scenes.get(id);
+            const here = (people.get(id) ?? []).sort((a, b) => a.name.localeCompare(b.name));
+            // Lanes only for the levels core would list for this player: a floor they cannot go to is not named to them.
+            // Anyone on a floor that is not a lane is shown above the lanes, on the scene alone.
+            const available = scene?.availableLevels;
+            const lanes = scene ? this._lanes(scene, here, {
+                viewedLevelId: id === viewId ? canvas?.level?.id ?? null : null,
+                canSee: (level) => game.user.isGM || !!available?.has(level)
+            }) : [];
+            const inLane = new Set(lanes.flatMap((lane) => lane.people.map((p) => p.id)));
             return {
                 id,
                 name: scene ? (scene.navName || scene.name) : 'Another scene',
@@ -355,18 +413,26 @@ export class StageManager {
                 isActive: !!scene?.active,
                 isView: id === viewId,
                 canGo: usable.has(id),
-                people: (people.get(id) ?? []).sort((a, b) => a.name.localeCompare(b.name))
+                people: here,
+                levels: lanes,
+                // Who is on the scene but on no lane: a level this player is not shown, or a scene with no lanes at all.
+                offLane: lanes.length ? here.filter((p) => !inLane.has(p.id)) : here
             };
         }).sort((a, b) => rank(a.id) - rank(b.id)
             || Number(b.isActive) - Number(a.isActive)
             || a.name.localeCompare(b.name));
     }
 
-    /** Look at a scene yourself. A player may only look at one they may use; moving anyone else stays the GM's. */
-    static viewPermitted(sceneId) {
+    /**
+     * Look at a scene yourself. A player may only look at one they may use, and at a level of it only when core would
+     * list that level for them (`availableLevels`); moving anyone else stays the GM's.
+     */
+    static viewPermitted(sceneId, levelId = null) {
         const scene = game.scenes.get(sceneId);
         if (!scene || !(game.user.isGM || scene.active || scene.visible)) throw new Error('You cannot use that scene.');
-        return scene.view();
+        const level = levelId ? scene.levels?.get(levelId) : null;
+        if (levelId && (!level || !(game.user.isGM || scene.availableLevels?.has(level)))) throw new Error('You cannot use that level.');
+        return scene.view(level ? { level: level.id } : {});
     }
 
     static async addStage(sceneId) {
@@ -572,15 +638,19 @@ export class StageManager {
         if (on) {
             if (players.length) this.lobbyScene().pullUsers(players);
         } else if (release) {
-            const byScene = new Map();
+            // Grouped by scene AND level, so a player held on the cellar goes back to the cellar.
+            const groups = new Map();
             for (const user of players) {
                 const held = game.scenes.get(state.assignments[user.id]);
                 const scene = held ?? game.scenes.active;
                 if (!scene) continue;
-                if (!byScene.has(scene)) byScene.set(scene, []);
-                byScene.get(scene).push(user);
+                const heldLevel = held ? state.levels[user.id] : null;
+                const levelId = heldLevel && scene.levels?.get(heldLevel) ? heldLevel : null;
+                const key = `${scene.id}|${levelId ?? ''}`;
+                if (!groups.has(key)) groups.set(key, { scene, levelId, users: [] });
+                groups.get(key).users.push(user);
             }
-            for (const [scene, users] of byScene) scene.pullUsers(users);
+            for (const { scene, levelId, users } of groups.values()) scene.pullUsers(users, levelId ? { level: levelId } : {});
         }
     }
 
@@ -592,6 +662,43 @@ export class StageManager {
     static talkRecipients(sceneId) {
         this._requireGM();
         return game.users.filter((u) => !u.isGM && u.active && u.viewedScene === sceneId).map((u) => u.id);
+    }
+
+    // ==============================================================
+    // ===== LEVELS =================================================
+    // ==============================================================
+
+    /**
+     * Split a scene's people into one lane per level, top floor first. Returns an empty list for a scene with no more
+     * than one level, so the caller draws the one flat zone it always did. Someone on no level, or on one the scene no
+     * longer has, is put on the level people land on, since that is where Foundry would show them. Someone on a level
+     * that exists but `canSee` hides is put on NO lane: shown on the initial level they would be named as somewhere
+     * they are not.
+     * @param {Scene} scene
+     * @param {Array<{levelId: string|null}>} people
+     * @param {{viewedLevelId?: string|null, canSee?: (level: Level) => boolean}} [options]
+     *   `viewedLevelId`: the level the looking client has open on this scene, if it is this scene.
+     *   `canSee`: which levels the viewer may be shown (a player is shown only the ones core lists for them).
+     * @returns {Array<{id: string, name: string, isInitial: boolean, isViewed: boolean, people: object[]}>}
+     */
+    static _lanes(scene, people, { viewedLevelId = null, canSee = () => true } = {}) {
+        const levels = levelsOf(scene).filter((level) => canSee(level));
+        if (levels.length < 2) return [];
+        const initialId = scene.initialLevel?.id ?? levels[levels.length - 1].id;
+        const known = new Set(levels.map((level) => level.id));
+        const real = new Set(levelsOf(scene).map((level) => level.id));
+        const fallback = known.has(initialId) ? initialId : levels[levels.length - 1].id;
+        const laneOf = (p) => {
+            if (known.has(p.levelId)) return p.levelId;
+            return real.has(p.levelId) ? null : fallback;
+        };
+        return levels.map((level) => ({
+            id: level.id,
+            name: level.name || 'Level',
+            isInitial: level.id === initialId,
+            isViewed: level.id === viewedLevelId,
+            people: people.filter((p) => laneOf(p) === level.id)
+        }));
     }
 
     // ==============================================================
@@ -624,6 +731,8 @@ export class StageManager {
             people.get(sceneId).push({
                 id: user.id,
                 name: user.name,
+                // The floor they are on: where they are looking now, else the floor they are held on.
+                levelId: (user.active ? user.viewedLevel : state.levels[user.id]) ?? null,
                 isGM: user.isGM,
                 active: user.active,
                 isSelf: user.id === game.user.id,
@@ -658,6 +767,8 @@ export class StageManager {
                 tokens: this._tokenStatus(scene),
                 people: (people.get(id) ?? []).sort((a, b) => Number(b.isGM) - Number(a.isGM) || a.name.localeCompare(b.name))
             });
+            const last = stages[stages.length - 1];
+            last.levels = this._lanes(scene, last.people, { viewedLevelId: id === gmViewId ? canvas?.level?.id ?? null : null });
         }
         // The GM's own order first. A stage they have not placed yet goes after the placed ones: the active scene
         // first, then by name. (`Infinity - Infinity` is NaN, which is falsy, so ties fall through to those.)

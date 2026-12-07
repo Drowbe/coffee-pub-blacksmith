@@ -21,6 +21,7 @@ import { StageManager } from './manager-stage.js';
 import { AwayManager } from './manager-away.js';
 import { setToolWindowState } from './manager-tool-windows.js';
 import { openToastSendWindow } from './window-toast-send.js';
+import { ToastAPI } from './api-toast.js';
 
 const APP_ID = 'blacksmith-stage-window';
 
@@ -39,6 +40,11 @@ function thumbnailUrl(path) {
     return /^(https?:|data:|\/)/.test(path) ? path : foundry.utils.getRoute(path);
 }
 const TOOL_ID = 'stage-manager';
+
+/** Tell this client something, as a Blacksmith toast. */
+function notify(subtitle, { icon = 'fa-solid fa-triangle-exclamation' } = {}) {
+    ToastAPI.show({ title: 'Stage Manager', subtitle, icon, duration: 6, moduleId: MODULE.ID, stackKey: 'blacksmith-stage' });
+}
 
 
 /** The tooltip on a chip's away button: what it is now, and what pressing it does. */
@@ -63,8 +69,8 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
     static _ref = null;
 
     static ACTION_HANDLERS = {
-        'stage-view': (_event, target, win) => win?._view(target?.dataset?.sceneId),
-        'stage-go': (_event, target, win) => win?._go(target?.dataset?.sceneId),
+        'stage-view': (_event, target, win) => win?._view(target?.dataset?.sceneId, target?.dataset?.levelId),
+        'stage-go': (_event, target, win) => win?._go(target?.dataset?.sceneId, target?.dataset?.levelId),
         'stage-activate': (_event, target, win) => win?._activate(target?.dataset?.sceneId),
         'stage-menu': (event, target, win) => win?._openMenu(event, target),
         'stage-deploy-one': (_event, target, win) => win?._deployOne(target?.dataset?.sceneId, target?.dataset?.actorId),
@@ -106,7 +112,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                 stage.combats ? `<span class="blacksmith-badge blacksmith-badge-warning"><i class="fa-solid fa-shield-halved"></i> ${stage.combats}</span>` : ''
             ].join('');
 
-            const chips = stage.people.map((p) => {
+            const chipFor = (p) => {
                 // A player, and the GM's own chip: dropping that one moves the GM's own view, like the eye.
                 const draggable = !p.isGM || p.isSelf;
                 const mark = p.isGM ? 'fa-crown' : 'fa-user';
@@ -128,7 +134,30 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                 ].filter(Boolean).join(' ');
                 return `<span class="blacksmith-tool-chip${p.active ? '' : ' is-offline'}${p.away ? ' is-away' : ''}" ${draggable ? `draggable="true" data-user-chip data-user-id="${esc(p.id)}"` : ''}
                     data-tooltip="${esc(tip)}"><span class="blacksmith-stage-face">${face}${status}</span>${held}${release}</span>`;
-            }).join('');
+            };
+
+            // One drop zone. A scene with levels has one per level, and a drop on it names the level.
+            const zone = (people, levelId = null) => {
+                const html = people.map(chipFor).join('');
+                return `<div class="blacksmith-tool-dropzone blacksmith-stage-drop${html ? '' : ' is-empty'}" data-stage-drop="${esc(stage.id)}"${levelId ? ` data-level-id="${esc(levelId)}"` : ''}>
+                    ${html
+                        ? `<div class="blacksmith-tool-chips">${html}</div>`
+                        : `<span class="blacksmith-tool-dropzone-hint">Nobody here. Drop a player to send them${levelId ? ' to this level' : ''}.</span>`}
+                </div>`;
+            };
+            // A scene with more than one level: a lane per level, top floor first, each with its own eye.
+            const lane = (level) => `
+                <div class="blacksmith-stage-level${level.isViewed ? ' is-viewed' : ''}">
+                    <div class="blacksmith-stage-level-head">
+                        <span class="blacksmith-stage-level-name">${esc(level.name)}</span>
+                        ${level.isInitial ? '<i class="fa-solid fa-flag blacksmith-stage-level-start" data-tooltip="The level people land on"></i>' : ''}
+                        <button type="button" class="blacksmith-tool-btn is-icon${level.isViewed ? ' is-active' : ''}" data-action="stage-view" data-scene-id="${esc(stage.id)}" data-level-id="${esc(level.id)}" data-tooltip="Look at this level yourself"><i class="fa-solid fa-eye"></i></button>
+                    </div>
+                    ${zone(level.people, level.id)}
+                </div>`;
+            const people = stage.levels.length
+                ? `<div class="blacksmith-stage-levels">${stage.levels.map(lane).join('')}</div>`
+                : zone(stage.people);
 
             // The second row: do the characters and owned NPCs of the people here have tokens on this scene? A
             // missing one is dimmed with a plus, and pressing it runs Blacksmith's deploy action for what is missing.
@@ -159,11 +188,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                         </span>
                     </div>
                     <div class="blacksmith-tool-card-body blacksmith-stage-content">
-                        <div class="blacksmith-tool-dropzone blacksmith-stage-drop${chips ? '' : ' is-empty'}" data-stage-drop="${esc(stage.id)}">
-                            ${chips
-                                ? `<div class="blacksmith-tool-chips">${chips}</div>`
-                                : '<span class="blacksmith-tool-dropzone-hint">Nobody here. Drop a player to send them.</span>'}
-                        </div>
+                        ${people}
                         ${tokenRow}
                     </div>
                     <span class="blacksmith-stage-permission" data-tooltip="${access.label}"><i class="fa-solid ${access.icon}"></i></span>
@@ -211,14 +236,30 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         const esc = foundry.utils.escapeHTML;
         const cards = StageManager.playerStages().map((stage) => {
             const badges = stage.isActive ? '<span class="blacksmith-badge blacksmith-badge-accent">Active</span>' : '';
-            const chips = stage.people.map((p) => {
+            const chipFor = (p) => {
                 const face = p.portrait
                     ? `<img class="blacksmith-stage-portrait" src="${esc(p.portrait)}" alt="" draggable="false">`
                     : '<i class="fa-solid fa-user"></i>';
                 const status = p.away ? `<span class="blacksmith-stage-status is-set"><i class="fa-solid fa-user-clock"></i></span>` : '';
                 const tip = [p.name, p.away ? `Away${p.away.message ? `: ${p.away.message}` : ''}.` : ''].filter(Boolean).join(' ');
                 return `<span class="blacksmith-tool-chip${p.away ? ' is-away' : ''}" data-tooltip="${esc(tip)}"><span class="blacksmith-stage-face">${face}${status}</span></span>`;
-            }).join('');
+            };
+            const zone = (people) => {
+                const html = people.map(chipFor).join('');
+                return `<div class="blacksmith-tool-dropzone blacksmith-stage-drop${html ? '' : ' is-empty'}">${html ? `<div class="blacksmith-tool-chips">${html}</div>` : ''}</div>`;
+            };
+            // Lanes only for the levels this player is shown; anyone on a level they are not shown sits above them.
+            const lane = (level) => `
+                <div class="blacksmith-stage-level${level.isViewed ? ' is-viewed' : ''}" data-lane-level="${esc(level.id)}">
+                    <div class="blacksmith-stage-level-head">
+                        <span class="blacksmith-stage-level-name">${esc(level.name)}</span>
+                        <button type="button" class="blacksmith-tool-btn is-icon${level.isViewed ? ' is-active' : ''}" data-action="stage-go" data-scene-id="${esc(stage.id)}" data-level-id="${esc(level.id)}" data-tooltip="${level.isViewed ? 'You are looking at this level' : 'Go to this level'}"${level.isViewed ? ' disabled' : ''}><i class="fa-solid fa-eye"></i></button>
+                    </div>
+                    ${zone(level.people)}
+                </div>`;
+            const people = stage.levels.length
+                ? `${stage.offLane.length ? zone(stage.offLane) : ''}<div class="blacksmith-stage-levels">${stage.levels.map(lane).join('')}</div>`
+                : zone(stage.people);
             return `
                 <div class="blacksmith-tool-card is-static blacksmith-stage-card${stage.isActive ? ' is-active-stage' : ''}" data-stage-id="${esc(stage.id)}"${stage.thumb ? ` style="--stage-thumb: url('${esc(encodeURI(thumbnailUrl(stage.thumb)).replace(/'/g, '%27'))}')"` : ''}>
                     <div class="blacksmith-tool-card-head">
@@ -231,9 +272,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                         </span>
                     </div>
                     <div class="blacksmith-tool-card-body blacksmith-stage-content">
-                        <div class="blacksmith-tool-dropzone blacksmith-stage-drop${chips ? '' : ' is-empty'}">
-                            ${chips ? `<div class="blacksmith-tool-chips">${chips}</div>` : ''}
-                        </div>
+                        ${people}
                     </div>
                 </div>`;
         }).join('');
@@ -262,18 +301,20 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         for (const card of root.querySelectorAll('[data-stage-id]')) {
             card.addEventListener('dblclick', (event) => {
                 if (event.target.closest('button, [data-action], .blacksmith-tool-chip')) return;
-                this._go(card.dataset.stageId);
+                this._go(card.dataset.stageId, event.target.closest('[data-lane-level]')?.dataset.laneLevel);
             });
         }
     }
 
     /** Go to a scene, as a player: only one they may use. Looking at it moves nobody else. */
-    async _go(sceneId) {
-        if (!sceneId || canvas.scene?.id === sceneId) return;
+    async _go(sceneId, levelId = null) {
+        if (!sceneId) return;
+        // Already looking at it: the scene, and the level too when one was asked for.
+        if (canvas.scene?.id === sceneId && (!levelId || canvas.level?.id === levelId)) return;
         try {
-            await StageManager.viewPermitted(sceneId);
+            await StageManager.viewPermitted(sceneId, levelId || null);
         } catch (error) {
-            ui.notifications?.warn(error.message);
+            notify(error.message);
         }
         this.render();
     }
@@ -296,6 +337,8 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         for (const name of [
             'renderSceneNavigation', 'userConnected', 'updateScene', 'createScene', 'deleteScene',
             'createCombat', 'updateCombat', 'deleteCombat',
+            // A level added, renamed or taken away changes the lanes. These never fire before v14.
+            'createLevel', 'updateLevel', 'deleteLevel',
             // Someone went away or came back.
             'updateUser',
             // The token row: a token added to or removed from a scene, and an actor whose portrait or owners change.
@@ -465,13 +508,13 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                 this._dragging = false;
                 const users = StageManager.usersFromDrop(event.dataTransfer.getData('text/plain'));
                 if (!users.length) {
-                    ui.notifications?.warn('Drop a player chip here, or a player or a character from the sidebar.');
+                    notify('Drop a player chip here, or a player or a character from the sidebar.');
                     return;
                 }
                 try {
-                    for (const user of users) await StageManager.moveUser(user.id, zone.dataset.stageDrop);
+                    for (const user of users) await StageManager.moveUser(user.id, zone.dataset.stageDrop, zone.dataset.levelId || null);
                 } catch (error) {
-                    ui.notifications?.warn(error.message);
+                    notify(error.message);
                 }
                 this.render();
             });
@@ -500,7 +543,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
             try {
                 this._setFilter = await StageManager.createSet(name);
             } catch (error) {
-                ui.notifications?.warn(error.message);
+                notify(error.message);
             }
         }
         this.render();
@@ -542,7 +585,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
             try {
                 await StageManager.renameSet(set.id, name);
             } catch (error) {
-                ui.notifications?.warn(error.message);
+                notify(error.message);
             }
         }
         this.render();
@@ -566,7 +609,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         try {
             await StageManager.setFavorite(sceneId, favorite);
         } catch (error) {
-            ui.notifications?.warn(error.message);
+            notify(error.message);
         }
         this.render();
     }
@@ -575,7 +618,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         try {
             await StageManager.setInSet(setId, sceneId, member);
         } catch (error) {
-            ui.notifications?.warn(error.message);
+            notify(error.message);
         }
         this.render();
     }
@@ -590,13 +633,13 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         try {
             await StageManager.setOrder(ids);
         } catch (error) {
-            ui.notifications?.warn(error.message);
+            notify(error.message);
         }
         this.render();
     }
 
-    _view(sceneId) {
-        if (sceneId) StageManager.viewStage(sceneId);
+    _view(sceneId, levelId = null) {
+        if (sceneId) StageManager.viewStage(sceneId, levelId || null);
     }
 
     async _activate(sceneId) {
@@ -627,7 +670,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
             }
             await StageManager.activateStage(sceneId);
         } catch (error) {
-            ui.notifications?.warn(error.message);
+            notify(error.message);
         }
         this.render();
     }
@@ -642,7 +685,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         try {
             await StageManager.deployActor(sceneId, actorId);
         } catch (error) {
-            ui.notifications?.warn(error.message);
+            notify(error.message);
         }
         this.render();
     }
@@ -652,7 +695,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         try {
             await StageManager.deployPartyTo(sceneId);
         } catch (error) {
-            ui.notifications?.warn(error.message);
+            notify(error.message);
         }
         this.render();
     }
@@ -666,14 +709,14 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         const set = StageManager.sets().find((s) => s.id === this._setFilter);
         const onPanel = StageManager.stages().some((stage) => stage.id === scene.id);
         if (onPanel && (!set || set.scenes.includes(scene.id))) {
-            ui.notifications?.info(set ? `${name} is already in ${set.name}.` : `${name} is already on the panel.`);
+            notify(set ? `${name} is already in ${set.name}.` : `${name} is already on the panel.`, { icon: 'fa-solid fa-circle-info' });
             return;
         }
         try {
             if (set) await StageManager.setInSet(set.id, scene.id, true);
             else await StageManager.addStage(scene.id);
         } catch (error) {
-            ui.notifications?.warn(error.message);
+            notify(error.message);
         }
         this.render();
     }
@@ -708,7 +751,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
             if (AwayManager.isAway(userId)) await AwayManager.clear(userId);
             else await AwayManager.set(userId);
         } catch (error) {
-            ui.notifications?.warn(error.message);
+            notify(error.message);
         }
         this.render();
     }
@@ -775,7 +818,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         try {
             await StageManager.setLobbyScene(StageManager.lobbyScene()?.id === sceneId ? null : sceneId);
         } catch (error) {
-            ui.notifications?.warn(error.message);
+            notify(error.message);
         }
         this.render();
     }
@@ -788,7 +831,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         if (!sceneId) return;
         const recipients = StageManager.talkRecipients(sceneId);
         if (!recipients.length) {
-            ui.notifications?.warn('Nobody is connected on this scene to send a toast to.');
+            notify('Nobody is connected on this scene to send a toast to.');
             return;
         }
         await openToastSendWindow({ recipients });
@@ -800,10 +843,10 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
             const lobby = StageManager.lobbyScene();
             // A player's client is only sent the scenes their Permissions allow, so a GM-only lobby scene cannot be reached.
             if (StageManager.lobbyOn() && (lobby?.ownership?.default ?? 0) < CONST.DOCUMENT_OWNERSHIP_LEVELS.OBSERVER) {
-                ui.notifications?.warn(`${lobby.name} is GM only, so players cannot be sent there. Set its Permissions to All Players.`);
+                notify(`${lobby.name} is GM only, so players cannot be sent there. Set its Permissions to All Players.`);
             }
         } catch (error) {
-            ui.notifications?.warn(error.message);
+            notify(error.message);
         }
         this.render();
     }
@@ -811,7 +854,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
     /** Open the window, reusing the instance if it is already up. */
     static open() {
         if (!game.user?.isGM && !StageManager.playerScenes().length) {
-            ui.notifications?.warn('There are no scenes you can go to yet.');
+            notify('There are no scenes you can go to yet.');
             return null;
         }
         StageWindow._ref ??= new StageWindow();

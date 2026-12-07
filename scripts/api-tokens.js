@@ -592,6 +592,9 @@ export async function deployTokens(actorUUIDs, options = {}) {
                     tokenData.actorId = worldActor.id;
                     tokenData.actorLink = worldActor.prototypeToken.actorLink;
                     tokenData.hidden = isAltHeld ? true : deploymentHidden;
+                    // v14: a token made without a level lands on the scene's START level, not the one being looked at, and
+                    // vanishes from the GM's view on any other floor. v13 has no levels, so there is nothing to set.
+                    if (canvas.level?.id) tokenData.level = canvas.level.id;
                     
                     // Honor lock rotation setting
                     const defaultTokenData = getDefaultTokenData();
@@ -835,6 +838,9 @@ export async function deployTokensSequential(actorUUIDs, options = {}) {
             tokenData.actorId = actor.id;
             tokenData.actorLink = actor.prototypeToken.actorLink;
             tokenData.hidden = isAltHeld ? true : deploymentHidden;
+            // v14: a token made without a level lands on the scene's START level, not the one being looked at, and
+            // vanishes from the GM's view on any other floor. v13 has no levels, so there is nothing to set.
+            if (canvas.level?.id) tokenData.level = canvas.level.id;
             
             // Honor lock rotation setting
             if (defaultTokenData.lockRotation !== undefined) {

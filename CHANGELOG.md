@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [14.9.0]
+
+### Added
+
+- **The Stage Manager understands scenes with levels** (`scripts/manager-stage.js`, `scripts/window-stage.js`, `styles/window-stage.css`). Foundry v14 lets one scene hold several levels (floors), and a person views a scene and a level of it. A scene with more than one level is still one card, now with a lane per level, top floor first, each with its name, an eye that views that level, and a flag on the level people land on. People sit in the lane of the level they are looking at. Drag a player into a lane to pull them to that level and hold them there: the hold remembers the level, so a reload puts them back on that floor and Lobby Mode off or a Return Everyone sends them to the right place. A hold on the active scene is kept only when it is on a level other than the start level. A player's panel shows lanes only for the levels Foundry would list for them, and never names a floor they cannot see. A scene with one level, and every scene on v13, is drawn and behaves exactly as before. Verify: `testing/stage-manager.md` steps 48-57. The lane and hold logic ran under Node against fabricated scenes, and `testing/suites/suite-stage.js` has two new checks; nothing has run in Foundry yet.
+
+### Changed
+
+- **The Stage Manager's messages are Blacksmith toasts** (`scripts/window-stage.js`). Its warnings (a refused move, a scene already on the panel, nobody to send a toast to) no longer use Foundry's notification bar.
+
+### Fixed
+
+- **Deploying tokens on a scene with levels put them on the wrong floor** (`scripts/api-tokens.js`, `scripts/ui-journal-encounter.js`). Foundry v14 gives a token made without a level the scene's start level, so deploying the party or placing an encounter while looking at another floor created the tokens where the GM could not see them. They are now created on the level being viewed. v13 has no levels and is unchanged. Verify: `testing/stage-manager.md` step 58.
+- **A suite check for the Stage Manager's stored state expected a shape it no longer has** (`testing/suites/suite-stage.js`). The state gained favorites and sets earlier and the check never followed.
+
 ## [14.8.0]
 
 ### Added

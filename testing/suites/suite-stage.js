@@ -45,11 +45,11 @@ export default {
             note: 'Pure function, writes nothing.',
             run: async ({ expect }) => {
                 const StageManager = await manager();
-                expect('nothing stored', StageManager.normalizeState(undefined), { assignments: {}, extras: [], order: [], lobbyScene: null, lobby: false });
+                expect('nothing stored', StageManager.normalizeState(undefined), { assignments: {}, levels: {}, extras: [], order: [], favorites: [], sets: [], lobbyScene: null, lobby: false });
                 expect('junk assignments are dropped', StageManager.normalizeState({ assignments: { a: 'x', b: 7, c: '' }, extras: 'no' }),
-                    { assignments: { a: 'x' }, extras: [], order: [], lobbyScene: null, lobby: false });
+                    { assignments: { a: 'x' }, levels: {}, extras: [], order: [], favorites: [], sets: [], lobbyScene: null, lobby: false });
                 expect('extras are de-duplicated and filtered', StageManager.normalizeState({ extras: ['s1', 's1', '', 3, 's2'] }),
-                    { assignments: {}, extras: ['s1', 's2'], order: [], lobbyScene: null, lobby: false });
+                    { assignments: {}, levels: {}, extras: ['s1', 's2'], order: [], favorites: [], sets: [], lobbyScene: null, lobby: false });
                 expect('lobby is a real boolean', [StageManager.normalizeState({ lobby: true }).lobby, StageManager.normalizeState({ lobby: 'yes' }).lobby],
                     [true, false]);
                 expect('a stored statuses field from an earlier build is dropped', 'statuses' in StageManager.normalizeState({ statuses: { a: 'away' } }), false);
@@ -164,6 +164,80 @@ export default {
                     expect('a placed stage comes first', ids[0], added.id);
                     expect('the next placed stage follows', ids[1], active.id);
                     expect('an unplaced stage goes last', ids.indexOf(held.id) > ids.indexOf(active.id), true);
+                });
+            }
+        },
+        {
+            id: 'levels-lanes',
+            label: 'A scene with levels splits into lanes, top floor first; a scene with one level does not',
+            tier: 'headless',
+            note: 'Pure: fabricated scenes, writes nothing. v14 gives every scene at least one level; v13 has none.',
+            run: async ({ expect }) => {
+                const StageManager = await manager();
+                const { levelsOf } = await import('../../scripts/manager-stage.js');
+                const level = (id, sort) => ({ id, name: id.toUpperCase(), sort });
+                const make = (levels, initial) => {
+                    const list = levels.map((l) => level(...l));
+                    const collection = new Map(list.map((l) => [l.id, l]));
+                    collection.sorted = [...list].sort((a, b) => a.sort - b.sort);
+                    return { levels: collection, initialLevel: collection.get(initial) };
+                };
+                const house = make([['cellar', 0], ['ground', 1], ['attic', 2]], 'ground');
+                expect('top floor first', levelsOf(house).map((l) => l.id), ['attic', 'ground', 'cellar']);
+                expect('one level is no lanes', levelsOf(make([['only', 0]], 'only')), []);
+                expect('v13 (no levels) is no lanes', [levelsOf({}), levelsOf(null)], [[], []]);
+
+                const people = [
+                    { id: 'a', levelId: 'attic' }, { id: 'b', levelId: 'cellar' },
+                    { id: 'c', levelId: null }, { id: 'd', levelId: 'gone' }, { id: 'e', levelId: 'ground' }
+                ];
+                const lanes = StageManager._lanes(house, people, { viewedLevelId: 'ground' });
+                expect('a lane per level', lanes.map((l) => l.id), ['attic', 'ground', 'cellar']);
+                expect('people sit on their own level', lanes.find((l) => l.id === 'attic').people.map((p) => p.id), ['a']);
+                expect('no level, or one the scene lost, lands on the initial level',
+                    lanes.find((l) => l.id === 'ground').people.map((p) => p.id), ['c', 'd', 'e']);
+                expect('the initial level is marked, and the viewed one', [lanes[1].isInitial, lanes[1].isViewed, lanes[0].isInitial], [true, true, false]);
+
+                // A player is not shown a level core would not list for them, and nobody on it is named elsewhere.
+                const shown = StageManager._lanes(house, people, { canSee: (l) => l.id !== 'cellar' });
+                expect('a hidden level has no lane', shown.map((l) => l.id), ['attic', 'ground']);
+                expect('someone on it is on no lane at all', shown.flatMap((l) => l.people).some((p) => p.id === 'b'), false);
+                expect('one visible level is no lanes', StageManager._lanes(house, people, { canSee: (l) => l.id === 'attic' }), []);
+            }
+        },
+        {
+            id: 'levels-holds',
+            label: 'A hold remembers the level; a hold on the active scene survives only on a level people do not land on',
+            tier: 'headless',
+            note: 'GM only. Needs a scene with more than one level. Saves and restores the stored state.',
+            run: async ({ expect }) => {
+                if (!game.user?.isGM) throw new Error('GM only -- the check writes a world setting.');
+                const StageManager = await manager();
+                const { levelsOf } = await import('../../scripts/manager-stage.js');
+                const scene = game.scenes.contents.find((s) => levelsOf(s).length > 1);
+                if (!scene) throw new Error('Needs a scene with more than one level (Foundry v14).');
+                const [start, other] = [scene.initialLevel.id, levelsOf(scene).find((l) => l.id !== scene.initialLevel.id).id];
+                const activeId = game.scenes.active?.id;
+                await withState(StageManager, async () => {
+                    await game.settings.set(MODULE_ID, 'stageState', { assignments: {}, extras: [], order: [] });
+                    expect('a level without an assignment is dropped', StageManager.normalizeState({ levels: { u: 'x' } }).levels, {});
+                    expect('and kept beside one', StageManager.normalizeState({ assignments: { u: 's' }, levels: { u: 'x' } }).levels, { u: 'x' });
+
+                    await StageManager.setAssignment('zz-probe-user', scene.id, other);
+                    expect('stored with its level', [StageManager.getState().assignments['zz-probe-user'], StageManager.getState().levels['zz-probe-user']], [scene.id, other]);
+                    await StageManager.setAssignment('zz-probe-user', scene.id, 'no-such-level');
+                    expect('a level the scene lacks is no level', StageManager.getState().levels['zz-probe-user'], undefined);
+                    await StageManager.setAssignment('zz-probe-user', scene.id, null);
+                    expect('the scene alone clears the level', StageManager.getState().levels['zz-probe-user'], undefined);
+                    await StageManager.setAssignment('zz-probe-user', null);
+                    expect('releasing clears both', [StageManager.getState().assignments['zz-probe-user'], StageManager.getState().levels['zz-probe-user']], [undefined, undefined]);
+
+                    if (scene.id === activeId) {
+                        await StageManager.setAssignment('zz-probe-user', scene.id, start);
+                        expect('the active scene on the level people land on is no hold', StageManager.getState().assignments['zz-probe-user'], undefined);
+                        await StageManager.setAssignment('zz-probe-user', scene.id, other);
+                        expect('the active scene on another level is a hold', StageManager.getState().levels['zz-probe-user'], other);
+                    }
                 });
             }
         }

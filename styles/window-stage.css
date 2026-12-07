@@ -369,3 +369,40 @@
 .blacksmith-stage-tool-window .blacksmith-stage-card.is-active-stage .blacksmith-tool-card-title {
     font-weight: 700;
 }
+
+/* LEVELS (Foundry v14). A scene with more than one level is one card with a lane per level, top floor first, the
+   order core's own scene navigation uses. Each lane is its own drop zone, so a drop names the floor. A lane is a
+   small header (the name, a flag on the level people land on, an eye) over the same drop zone a single-level card has. */
+.blacksmith-stage-tool-window .blacksmith-stage-levels {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-level-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 2px;
+    color: var(--blacksmith-tool-text-muted);
+    font-size: 0.85em;
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-level-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: var(--blacksmith-font-weight-bold);
+}
+
+/* The floor the looking client has open. */
+.blacksmith-stage-tool-window .blacksmith-stage-level.is-viewed .blacksmith-stage-level-name {
+    color: var(--blacksmith-color-brand-accent);
+}
+
+/* A lane is shorter than a card's single zone: the card already has room for the title and the token row. */
+.blacksmith-stage-tool-window .blacksmith-stage-level .blacksmith-stage-drop {
+    min-height: 36px;
+}
