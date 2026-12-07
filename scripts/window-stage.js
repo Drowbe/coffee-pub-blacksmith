@@ -77,6 +77,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         'stage-activate': (_event, target, win) => win?._activate(target?.dataset?.sceneId),
         'stage-menu': (event, target, win) => win?._openMenu(event, target),
         'stage-deploy-one': (_event, target, win) => win?._deployOne(target?.dataset?.sceneId, target?.dataset?.actorId),
+        'stage-focus-token': (_event, target, win) => win?._focusToken(target?.dataset?.sceneId, target?.dataset?.tokenId),
         'stage-collapse': (_event, target, win) => win?._toggleCollapse(target?.dataset?.sceneId),
         'stage-expand-all': (_event, _target, win) => win?._setAllCollapsed(false),
         'stage-collapse-all': (_event, _target, win) => win?._setAllCollapsed(true),
@@ -181,7 +182,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
             // The picture must not be draggable itself: an image is its own drag source and would take the drag from the chip.
             const tokenFace = (t) => (t.img ? `<img src="${esc(t.img)}" alt="" draggable="false">` : '<i class="fa-solid fa-user"></i>');
             // A token on a level. It is the token that moves, so a drag carries the token and works with its owner offline.
-            const placedToken = (t) => `<span class="blacksmith-stage-token is-placed${t.isNpc ? ' is-npc' : ''}" draggable="true" data-stage-token data-scene-id="${esc(stage.id)}" data-token-id="${esc(t.id)}" data-tooltip="${esc(t.name)}: drag to another level to move this token">${tokenFace(t)}</span>`;
+            const placedToken = (t) => `<span class="blacksmith-stage-token is-placed${t.isNpc ? ' is-npc' : ''}" draggable="true" data-action="stage-focus-token" data-stage-token data-scene-id="${esc(stage.id)}" data-token-id="${esc(t.id)}" data-tooltip="${esc(t.name)}: click to go to this token, drag to another level to move it">${tokenFace(t)}</span>`;
             // A scene with more than one level: a lane per level, top floor first, each with its own eye. The lane is
             // also where a token is dropped, so a drop on a token or on empty space in it both name the level.
             const lane = (level) => `
@@ -205,7 +206,12 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                 : { icon: 'fa-user-lock', label: 'Scene permission: GM only' };
             // On a scene with levels the tokens that exist sit in their lanes, so this row keeps only the ones still to deploy.
             const tokenButton = (t) => t.present
-                ? `<span class="blacksmith-stage-token" data-tooltip="${esc(t.name)}: has a token on this scene">${tokenFace(t)}</span>`
+                ? (() => {
+                    const placed = stage.tokens.placed.find((p) => p.actorId === t.id);
+                    return placed
+                        ? `<button type="button" class="blacksmith-stage-token is-placed" data-action="stage-focus-token" data-scene-id="${esc(stage.id)}" data-token-id="${esc(placed.id)}" data-tooltip="${esc(t.name)}: click to go to this token">${tokenFace(t)}</button>`
+                        : `<span class="blacksmith-stage-token" data-tooltip="${esc(t.name)}: has a token on this scene">${tokenFace(t)}</span>`;
+                })()
                 : `<button type="button" class="blacksmith-stage-token is-missing" data-action="stage-deploy-one" data-scene-id="${esc(stage.id)}" data-actor-id="${esc(t.id)}" data-tooltip="${esc(t.name)}: no token on this scene. Click to deploy."><span class="blacksmith-stage-token-face">${tokenFace(t)}</span></button>`;
             const rowTokens = [...stage.tokens.actors, ...stage.tokens.npcs].filter((t) => !stage.levels.length || !t.present);
             const tokenRow = stage.tokens.show && rowTokens.length
@@ -701,6 +707,16 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         const cards = [...(this.element?.querySelectorAll('[data-stage-id]') ?? [])];
         for (const card of cards) this._paintCollapsed(card, collapsed);
         void this._rememberCollapsed(Object.fromEntries(cards.map((card) => [card.dataset.stageId, collapsed])));
+    }
+
+    /** A deployed token was pressed: go to it. */
+    async _focusToken(sceneId, tokenId) {
+        if (!sceneId || !tokenId) return;
+        try {
+            await StageManager.focusToken(sceneId, tokenId);
+        } catch (error) {
+            notify(error.message);
+        }
     }
 
     /** The dropdown picks which set the panel shows. */

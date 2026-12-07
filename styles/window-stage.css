@@ -420,6 +420,11 @@
 }
 
 .blacksmith-stage-tool-window .blacksmith-stage-token.is-placed {
+    cursor: pointer;
+}
+
+/* In a lane it can also be dragged to another level. */
+.blacksmith-stage-tool-window .blacksmith-stage-token.is-placed[draggable="true"] {
     cursor: grab;
 }
 

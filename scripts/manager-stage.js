@@ -394,6 +394,28 @@ export class StageManager {
         return completed !== false && token._source.level === level.id;
     }
 
+    /**
+     * Take the GM to a token: view its scene and level if they are not the ones on screen, then pan to it. Moves only
+     * the GM's own view. The point comes from the document, so it does not wait on the token having been drawn.
+     * @param {string} sceneId
+     * @param {string} tokenId
+     * @returns {Promise<boolean>} whether the view is now on that scene and panned there
+     */
+    static async focusToken(sceneId, tokenId) {
+        this._requireGM();
+        const scene = game.scenes.get(sceneId);
+        const token = scene?.tokens?.get(tokenId);
+        if (!scene || !token) throw new Error('Stage manager: that token is not on that scene.');
+        const level = scene.levels?.get(token._source.level);
+        const there = canvas.scene?.id === scene.id && (!level || canvas.level?.id === level.id);
+        if (!there) await scene.view(level ? { level: level.id } : {});
+        // View refuses while another scene is still loading, and then nothing has changed.
+        if (canvas.scene?.id !== scene.id) return false;
+        const { x, y } = token.getCenterPoint();
+        await canvas.animatePan({ x, y, duration: 400 });
+        return true;
+    }
+
     /** The GM looks at a stage, or at one of its levels. Moves only their own view. */
     static viewStage(sceneId, levelId = null) {
         this._requireGM();
