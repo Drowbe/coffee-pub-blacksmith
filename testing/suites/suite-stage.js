@@ -213,6 +213,57 @@ export default {
             }
         },
         {
+            id: 'stairs-problems',
+            label: 'A Change Level region that cannot work is found, and one that can is not',
+            tier: 'headless',
+            note: 'Pure: fabricated scenes and regions, writes nothing.',
+            run: async ({ expect }) => {
+                const { StairsManager } = await import('../../scripts/manager-stairs.js');
+                const level = (id, base) => ({ id, name: id, elevation: { base } });
+                const levels = [level('cellar', -10), level('ground', 0), level('attic', 10)];
+                const region = (name, ids, elevation = {}, behaviors = [{ type: 'changeLevel', disabled: false }]) => ({
+                    id: name, name, behaviors, levels: new Set(ids), elevation: { bottom: null, top: null, topInclusive: false, ...elevation },
+                    includedInLevel(id) { return !this.levels.size || this.levels.has(id); }
+                });
+                const found = (r) => StairsManager.problems({ levels, regions: [r], grid: { distance: 5 } }).map((p) => p.name);
+                expect('on every level with no limit works', found(region('a', [])), []);
+                expect('on two of three levels works', found(region('b', ['ground', 'attic'])), []);
+                expect('on one level offers nowhere to go', found(region('c', ['ground'])), ['c']);
+                expect('an elevation range that leaves out the upper floor is the way back lost', found(region('d', [], { bottom: 0, top: 5 })), ['d']);
+                expect('a range spanning two floors works', found(region('e', [], { bottom: 0, top: 20 })), []);
+                expect('an exclusive top leaves out the floor it equals', found(region('f', [], { bottom: 0, top: 10 })), ['f']);
+                expect('an inclusive top reaches it', found(region('g', [], { bottom: 0, top: 10, topInclusive: true })), []);
+                expect('a disabled behavior is not a staircase', found(region('h', ['ground'], {}, [{ type: 'changeLevel', disabled: true }])), []);
+                expect('a scene with one level, or before levels, has nothing to find',
+                    [StairsManager.problems({ levels: [level('x', 0)], regions: [region('i', ['x'])] }), StairsManager.problems({})], [[], []]);
+            }
+        },
+        {
+            id: 'stairs-create',
+            label: 'Add Stairs makes a Change Level region that passes its own check, and it is removed again',
+            tier: 'headless',
+            note: 'GM only. Needs a scene with more than one level. Creates a region and deletes it.',
+            run: async ({ expect }) => {
+                if (!game.user?.isGM) throw new Error('GM only -- the check creates a region.');
+                const { StairsManager } = await import('../../scripts/manager-stairs.js');
+                const { levelsOf } = await import('../../scripts/manager-stage.js');
+                const scene = game.scenes.contents.find((s) => levelsOf(s).length > 1);
+                if (!scene) throw new Error('Needs a scene with more than one level (Foundry v14).');
+                const before = StairsManager.problems(scene).length;
+                const region = await StairsManager.create(scene, levelsOf(scene).map((l) => l.id));
+                try {
+                    expect('a Change Level behavior', [...region.behaviors].map((b) => b.type), ['changeLevel']);
+                    expect('on every level, so on none by list', region.levels.size, 0);
+                    expect('it does not add a problem', StairsManager.problems(scene).length, before);
+                    let refused = null;
+                    try { await StairsManager.create(scene, [levelsOf(scene)[0].id]); } catch (error) { refused = error.message; }
+                    expect('one level is refused', typeof refused === 'string', true);
+                } finally {
+                    await region.delete();
+                }
+            }
+        },
+        {
             id: 'levels-move-token',
             label: 'The GM can move a token to another level of its scene, owner connected or not',
             tier: 'headless',

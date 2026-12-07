@@ -18,6 +18,7 @@ import { registerWindow } from './api-windows.js';
 import { MenuBar } from './api-menubar.js';
 import { DialogAPI } from './api-dialog.js';
 import { StageManager } from './manager-stage.js';
+import { StairsManager } from './manager-stairs.js';
 import { AwayManager } from './manager-away.js';
 import { setToolWindowState } from './manager-tool-windows.js';
 import { openToastSendWindow } from './window-toast-send.js';
@@ -78,6 +79,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         'stage-menu': (event, target, win) => win?._openMenu(event, target),
         'stage-deploy-one': (_event, target, win) => win?._deployOne(target?.dataset?.sceneId, target?.dataset?.actorId),
         'stage-focus-token': (_event, target, win) => win?._focusToken(target?.dataset?.sceneId, target?.dataset?.tokenId),
+        'stage-stairs-problems': (event, target, win) => win?._openStairsProblems(event, target),
         'stage-collapse': (_event, target, win) => win?._toggleCollapse(target?.dataset?.sceneId),
         'stage-expand-all': (_event, _target, win) => win?._setAllCollapsed(false),
         'stage-collapse-all': (_event, _target, win) => win?._setAllCollapsed(true),
@@ -140,7 +142,9 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
             const peek = peekFaces || undeployed
                 ? `<span class="blacksmith-stage-peek" data-tooltip="${esc(peekTip)}">${peekFaces}${peekMore}${undeployed ? '<i class="fa-solid fa-circle-exclamation blacksmith-stage-peek-warn"></i>' : ''}</span>`
                 : '';
+            const stairsProblems = StairsManager.problems(game.scenes.get(stage.id));
             const badges = [
+                stairsProblems.length ? `<span class="blacksmith-badge blacksmith-badge-warning is-pressable" data-action="stage-stairs-problems" data-scene-id="${esc(stage.id)}" data-tooltip="${esc(stairsProblems.map((x) => x.message).join(' '))} Press to open it."><i class="fa-solid fa-stairs"></i> ${stairsProblems.length}</span>` : '',
                 stage.isActive ? '<span class="blacksmith-badge blacksmith-badge-accent">Active</span>' : '',
                 stage.isLobby && lobby ? '<span class="blacksmith-badge blacksmith-badge-info">Lobby</span>' : '',
                 stage.combats ? `<span class="blacksmith-badge blacksmith-badge-warning"><i class="fa-solid fa-shield-halved"></i> ${stage.combats}</span>` : ''
@@ -389,6 +393,8 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
             'createCombat', 'updateCombat', 'deleteCombat',
             // A level added, renamed or taken away changes the lanes. These never fire before v14.
             'createLevel', 'updateLevel', 'deleteLevel',
+            // A staircase made, edited or removed changes the warning on its card.
+            'createRegion', 'updateRegion', 'deleteRegion', 'createRegionBehavior', 'updateRegionBehavior', 'deleteRegionBehavior',
             // Someone went away or came back.
             'updateUser',
             // The token row: a token added to or removed from a scene, and an actor whose portrait or owners change.
@@ -989,6 +995,15 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                 onClick: () => this._talk(stage.id)
             }
         ];
+        // A staircase only makes sense where there is more than one level to connect.
+        if (stage.levels.length > 1) {
+            items.push({
+                name: 'Add stairs...',
+                icon: 'fa-solid fa-stairs',
+                description: 'A region that moves tokens between levels, both ways',
+                onClick: () => this._addStairs(stage.id)
+            });
+        }
         // Sets: one line each, ticked when the scene is in it. Pressing it joins or leaves.
         if (sets.length) {
             items.push({ separator: true });
@@ -1008,6 +1023,52 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         }
         const rect = target?.getBoundingClientRect?.();
         MenuBar.showMenubarContextMenu(items, rect ? rect.right : event.clientX, rect ? rect.bottom + 4 : event.clientY);
+    }
+
+    /** Ask which levels the stairs connect, then make the region and take the GM to it. */
+    async _addStairs(sceneId) {
+        const scene = game.scenes.get(sceneId);
+        if (!scene) return;
+        const esc = foundry.utils.escapeHTML;
+        const levels = [...(scene.levels?.sorted ?? [])].reverse();
+        const { action, value } = await DialogAPI.prompt({
+            title: 'Add Stairs',
+            content: () => `<p>Which levels do these stairs connect? A token that steps into them on any of these is offered the others.</p>
+                ${levels.map((level) => `<label class="blacksmith-stage-stairs-level"><input type="checkbox" name="stairs-level" value="${esc(level.id)}" checked> ${esc(level.name)}</label>`).join('')}`,
+            submitLabel: 'Add Stairs',
+            getValue: (root) => [...root.querySelectorAll('input[name="stairs-level"]:checked')].map((box) => box.value),
+            validate: (ids) => (ids.length >= 2 ? null : 'Choose at least two levels.')
+        });
+        if (action !== DialogAPI.ACTIONS.SUBMIT) return;
+        try {
+            // The region is made where the GM is looking, so go there first when it is another scene.
+            if (canvas.scene?.id !== scene.id) await scene.view();
+            await StairsManager.create(scene, value);
+            notify('Stairs added. Drag them where they belong with the region tools.', { icon: 'fa-solid fa-stairs' });
+        } catch (error) {
+            notify(error.message);
+        }
+        this.render();
+    }
+
+    /** The warning badge: list what is wrong, and open the region that has it. */
+    _openStairsProblems(event, target) {
+        const scene = game.scenes.get(target?.dataset?.sceneId);
+        const problems = StairsManager.problems(scene);
+        if (!problems.length) return;
+        const open = (regionId) => scene.regions.get(regionId)?.sheet?.render(true);
+        if (problems.length === 1) {
+            open(problems[0].regionId);
+            return;
+        }
+        const items = problems.map((problem) => ({
+            name: problem.name,
+            icon: 'fa-solid fa-stairs',
+            description: problem.message,
+            onClick: () => open(problem.regionId)
+        }));
+        const rect = target?.getBoundingClientRect?.();
+        MenuBar.showMenubarContextMenu(items, rect ? rect.left : event.clientX, rect ? rect.bottom + 4 : event.clientY);
     }
 
     /** Mark this stage as the lobby scene, or clear it when it already is. */

@@ -522,3 +522,17 @@
     outline-offset: -2px;
     background: var(--blacksmith-tool-surface-selected);
 }
+
+/* A badge that does something when pressed: the stairs warning opens the region that has the problem. */
+.blacksmith-stage-tool-window .blacksmith-badge.is-pressable {
+    cursor: pointer;
+}
+
+/* The levels offered when adding stairs: one tick per row, top floor first. This is the dialog, not the window, so it
+   is scoped by its own class. */
+.blacksmith-stage-stairs-level {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+}
