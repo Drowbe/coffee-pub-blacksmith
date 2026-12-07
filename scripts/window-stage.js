@@ -110,7 +110,20 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         if (this._setFilter && !sets.some((set) => set.id === this._setFilter)) this._setFilter = null;
         const stages = StageManager.stages({ setId: this._setFilter });
         const lobby = StageManager.lobbyOn();
-        const folded = game.settings.get(MODULE.ID, 'stageCollapsed') ?? {};
+        const folded = { ...(game.settings.get(MODULE.ID, 'stageCollapsed') ?? {}) };
+        // A scene that has just become the active one, or the one the GM is looking at, opens, wherever that was done
+        // (this window, the scene navigation, a macro). Not on the first draw: that one respects what was remembered.
+        // Read from Foundry, not from the cards: a set filter can leave either one off the panel.
+        const nowActive = game.scenes.active?.id ?? null;
+        const nowViewed = canvas?.scene?.id ?? null;
+        if (this._seen) {
+            const opened = {};
+            for (const id of new Set([nowActive !== this._seen.active ? nowActive : null, nowViewed !== this._seen.viewed ? nowViewed : null])) {
+                if (id && folded[id] !== false) opened[id] = folded[id] = false;
+            }
+            if (Object.keys(opened).length) void this._rememberCollapsed(opened);
+        }
+        this._seen = { active: nowActive, viewed: nowViewed };
 
         const cards = stages.map((stage) => {
             // Folded to the title bar? What this GM chose wins; with no choice, a scene nobody is on, that is not the
@@ -415,6 +428,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
 
     _onClose(options) {
         clearTimeout(this._refreshTimer);
+        this._seen = null;
         if (this._hideDragHint) document.removeEventListener('dragend', this._hideDragHint);
         this._dragBound = false;
         HookManager.disposeByContext(this._hookContext);

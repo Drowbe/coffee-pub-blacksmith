@@ -78,3 +78,4 @@ Needs a v14 world with a scene that has at least two levels (Scene Configuration
 66. All. Press fold-all and then open-all beside the set dropdown. Expected: every card shown follows; with a set selected, cards outside the set are not touched.
 67. Drop on a folded bar. Fold a card, drag a player chip onto its title bar and release at once. Expected: the player goes to that scene (its start level on a scene with levels), and the card stays folded.
 68. Hold over a folded bar. Drag a chip over a folded card on a scene with levels and keep it there. Expected: after a moment the card opens without the drag breaking; drop on a lane and the player lands on that level.
+69. Opens when it matters. Fold a card, then make that scene active (the bullseye) and, separately, view another folded scene (the eye, or the scene navigation). Expected: each opens as it becomes active or viewed, and stays open afterwards if you leave it.
