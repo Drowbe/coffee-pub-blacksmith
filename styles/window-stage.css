@@ -411,3 +411,29 @@
 .blacksmith-stage-tool-window .blacksmith-stage-level .blacksmith-stage-drop {
     min-height: 36px;
 }
+
+/* TOKENS ON A LEVEL. A character's or owned NPC's token sits in the lane of the level it is on and is dragged to another
+   lane to move it, whether or not its owner is connected. A smaller disc than the deploy row's, with a grab cursor. */
+.blacksmith-stage-tool-window .blacksmith-stage-tokens.is-lane {
+    margin-top: 4px;
+    flex-wrap: wrap;
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-token.is-placed {
+    cursor: grab;
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-token.is-placed.is-npc {
+    border-style: dotted;
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-token.is-placed:hover {
+    border-color: var(--blacksmith-color-brand-accent);
+}
+
+/* The lane a dragged token would land on. */
+.blacksmith-stage-tool-window .blacksmith-stage-level.is-token-over {
+    outline: 2px dashed var(--blacksmith-color-brand-accent);
+    outline-offset: 2px;
+    border-radius: var(--blacksmith-radius-md);
+}

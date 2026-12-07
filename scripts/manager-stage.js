@@ -22,7 +22,8 @@
 // AND a level of it (`user.viewedLevel`, kept current through the same `userActivity` event), and a pull can name the
 // level (`Scene#pullUsers(users, { level })`). So a card for a scene with more than one level is split into a lane per
 // level, and a hold remembers the level as well as the scene. A scene with one level, and every scene on v13, is exactly
-// as it was: `levelsOf` returns nothing for it.
+// as it was: `levelsOf` returns nothing for it. A TOKEN is on a level too, and moves between them (`moveToken`) without
+// its owner being connected, since it is the token and not the person that changes level.
 //
 // The state is one world setting, `stageState`: { assignments: { userId: sceneId }, levels: { userId: levelId }, extras: [sceneId], order: [sceneId],
 // favorites: [sceneId], sets: [{ id, name, scenes: [sceneId] }], lobbyScene: sceneId | null, lobby: boolean }.
@@ -344,7 +345,54 @@ export class StageManager {
         const row = (actor) => ({ id: actor.id, name: actor.name, img: actor.img || null, present: onScene.has(actor.id) });
         const actors = getPartyMembers().map(row);
         const npcs = getOwnedNpcs().map(row);
-        return { actors, npcs, show: actors.length > 0 || npcs.length > 0 };
+        // WHICH TOKEN IS WHERE. A character with a token on the scene is "present" whatever floor it is on; on a scene with
+        // levels each of those tokens also has a level, and the lanes show them by it. One entry per token, not per
+        // actor: a character can have more than one on a scene, and it is the token that moves.
+        const known = new Map([...actors, ...npcs].map((r) => [r.id, r]));
+        const npcIds = new Set(npcs.map((r) => r.id));
+        const placed = [];
+        for (const token of scene?.tokens ?? []) {
+            const entry = known.get(token.actorId);
+            if (!entry) continue;
+            placed.push({
+                id: token.id,
+                actorId: token.actorId,
+                name: token.name || entry.name,
+                img: entry.img,
+                isNpc: npcIds.has(token.actorId),
+                levelId: token._source?.level ?? null
+            });
+        }
+        return { actors, npcs, placed, show: actors.length > 0 || npcs.length > 0 };
+    }
+
+    /**
+     * Move a token to another level of its own scene. It is the TOKEN that moves, so it works whether or not its owner is
+     * connected, and whichever scene the GM is looking at. The move is core's own (`TokenDocument#move`), the one the
+     * token HUD and the Change Level region use, so movement history, hooks and the owner's view all follow.
+     *
+     * The elevation is clamped into the new level's range, as core's Change Level behavior does for its own moves: a
+     * token left at the old floor's elevation would sit outside the new floor's range. Walls and movement cost are
+     * ignored, because this is the GM placing a token, not the token walking there.
+     * @param {string} sceneId
+     * @param {string} tokenId
+     * @param {string} levelId
+     * @returns {Promise<boolean>} whether the token is on that level now
+     */
+    static async moveToken(sceneId, tokenId, levelId) {
+        this._requireGM();
+        const scene = game.scenes.get(sceneId);
+        const token = scene?.tokens?.get(tokenId);
+        const level = scene?.levels?.get(levelId);
+        if (!scene || !token) throw new Error('Stage manager: that token is not on that scene.');
+        if (!level) throw new Error('Stage manager: that scene has no such level.');
+        if (token._source.level === level.id) return true;
+        const { elevation, depth } = token._source;
+        const completed = await token.move(
+            { level: level.id, elevation: level.clampElevation(elevation, depth) },
+            { animate: false, constrainOptions: { ignoreWalls: true, ignoreCost: true } }
+        );
+        return completed !== false && token._source.level === level.id;
     }
 
     /** The GM looks at a stage, or at one of its levels. Moves only their own view. */
@@ -676,12 +724,13 @@ export class StageManager {
      * they are not.
      * @param {Scene} scene
      * @param {Array<{levelId: string|null}>} people
-     * @param {{viewedLevelId?: string|null, canSee?: (level: Level) => boolean}} [options]
+     * @param {{viewedLevelId?: string|null, canSee?: (level: Level) => boolean, tokens?: Array<{levelId: string|null}>}} [options]
      *   `viewedLevelId`: the level the looking client has open on this scene, if it is this scene.
      *   `canSee`: which levels the viewer may be shown (a player is shown only the ones core lists for them).
-     * @returns {Array<{id: string, name: string, isInitial: boolean, isViewed: boolean, people: object[]}>}
+     *   `tokens`: tokens to place on lanes by their own `levelId`, by the same rule as people.
+     * @returns {Array<{id: string, name: string, isInitial: boolean, isViewed: boolean, people: object[], tokens: object[]}>}
      */
-    static _lanes(scene, people, { viewedLevelId = null, canSee = () => true } = {}) {
+    static _lanes(scene, people, { viewedLevelId = null, canSee = () => true, tokens = [] } = {}) {
         const levels = levelsOf(scene).filter((level) => canSee(level));
         if (levels.length < 2) return [];
         const initialId = scene.initialLevel?.id ?? levels[levels.length - 1].id;
@@ -697,7 +746,8 @@ export class StageManager {
             name: level.name || 'Level',
             isInitial: level.id === initialId,
             isViewed: level.id === viewedLevelId,
-            people: people.filter((p) => laneOf(p) === level.id)
+            people: people.filter((p) => laneOf(p) === level.id),
+            tokens: tokens.filter((t) => laneOf(t) === level.id)
         }));
     }
 
@@ -768,7 +818,10 @@ export class StageManager {
                 people: (people.get(id) ?? []).sort((a, b) => Number(b.isGM) - Number(a.isGM) || a.name.localeCompare(b.name))
             });
             const last = stages[stages.length - 1];
-            last.levels = this._lanes(scene, last.people, { viewedLevelId: id === gmViewId ? canvas?.level?.id ?? null : null });
+            last.levels = this._lanes(scene, last.people, {
+                viewedLevelId: id === gmViewId ? canvas?.level?.id ?? null : null,
+                tokens: last.tokens.placed
+            });
         }
         // The GM's own order first. A stage they have not placed yet goes after the placed ones: the active scene
         // first, then by name. (`Infinity - Infinity` is NaN, which is falsy, so ties fall through to those.)

@@ -28,6 +28,9 @@ const APP_ID = 'blacksmith-stage-window';
 /** The drag type a card's grip carries, so a reorder is never mistaken for moving a person. */
 const STAGE_MIME = 'application/x-blacksmith-stage';
 
+/** The drag type a token chip carries: it moves between the levels of its own scene, and is never a person. */
+const TOKEN_MIME = 'application/x-blacksmith-stage-token';
+
 /**
  * A scene's thumbnail as a URL a stylesheet can use. A `url()` inside a CSS custom property is resolved against
  * the stylesheet that USES the variable, not against the page, so a bare Foundry path such as
@@ -145,15 +148,20 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                         : `<span class="blacksmith-tool-dropzone-hint">Nobody here. Drop a player to send them${levelId ? ' to this level' : ''}.</span>`}
                 </div>`;
             };
-            // A scene with more than one level: a lane per level, top floor first, each with its own eye.
+            const tokenFace = (t) => (t.img ? `<img src="${esc(t.img)}" alt="">` : '<i class="fa-solid fa-user"></i>');
+            // A token on a level. It is the token that moves, so a drag carries the token and works with its owner offline.
+            const placedToken = (t) => `<span class="blacksmith-stage-token is-placed${t.isNpc ? ' is-npc' : ''}" draggable="true" data-stage-token data-scene-id="${esc(stage.id)}" data-token-id="${esc(t.id)}" data-tooltip="${esc(t.name)}: drag to another level to move this token">${tokenFace(t)}</span>`;
+            // A scene with more than one level: a lane per level, top floor first, each with its own eye. The lane is
+            // also where a token is dropped, so a drop on a token or on empty space in it both name the level.
             const lane = (level) => `
-                <div class="blacksmith-stage-level${level.isViewed ? ' is-viewed' : ''}">
+                <div class="blacksmith-stage-level${level.isViewed ? ' is-viewed' : ''}" data-token-drop="${esc(stage.id)}" data-level-id="${esc(level.id)}">
                     <div class="blacksmith-stage-level-head">
                         <span class="blacksmith-stage-level-name">${esc(level.name)}</span>
                         ${level.isInitial ? '<i class="fa-solid fa-flag blacksmith-stage-level-start" data-tooltip="The level people land on"></i>' : ''}
                         <button type="button" class="blacksmith-tool-btn is-icon${level.isViewed ? ' is-active' : ''}" data-action="stage-view" data-scene-id="${esc(stage.id)}" data-level-id="${esc(level.id)}" data-tooltip="Look at this level yourself"><i class="fa-solid fa-eye"></i></button>
                     </div>
                     ${zone(level.people, level.id)}
+                    ${level.tokens.length ? `<div class="blacksmith-stage-tokens is-lane">${level.tokens.map(placedToken).join('')}</div>` : ''}
                 </div>`;
             const people = stage.levels.length
                 ? `<div class="blacksmith-stage-levels">${stage.levels.map(lane).join('')}</div>`
@@ -164,12 +172,13 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
             const access = stage.access === 'all'
                 ? { icon: 'fa-users', label: 'Scene permission: all players can see this scene' }
                 : { icon: 'fa-user-lock', label: 'Scene permission: GM only' };
-            const tokenFace = (t) => (t.img ? `<img src="${esc(t.img)}" alt="">` : '<i class="fa-solid fa-user"></i>');
+            // On a scene with levels the tokens that exist sit in their lanes, so this row keeps only the ones still to deploy.
             const tokenButton = (t) => t.present
                 ? `<span class="blacksmith-stage-token" data-tooltip="${esc(t.name)}: has a token on this scene">${tokenFace(t)}</span>`
                 : `<button type="button" class="blacksmith-stage-token is-missing" data-action="stage-deploy-one" data-scene-id="${esc(stage.id)}" data-actor-id="${esc(t.id)}" data-tooltip="${esc(t.name)}: no token on this scene. Click to deploy."><span class="blacksmith-stage-token-face">${tokenFace(t)}</span></button>`;
-            const tokenRow = stage.tokens.show
-                ? `<div class="blacksmith-stage-tokens">${[...stage.tokens.actors, ...stage.tokens.npcs].map(tokenButton).join('')}</div>`
+            const rowTokens = [...stage.tokens.actors, ...stage.tokens.npcs].filter((t) => !stage.levels.length || !t.present);
+            const tokenRow = stage.tokens.show && rowTokens.length
+                ? `<div class="blacksmith-stage-tokens">${rowTokens.map(tokenButton).join('')}</div>`
                 : '';
 
             return `
@@ -357,6 +366,19 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                 }
             });
         }
+        // A token changing level, from the HUD, a Change Level region or this window. Only that: updateToken fires on
+        // every step a token takes, and a step changes nothing the lanes show.
+        HookManager.registerHook({
+            name: 'updateToken',
+            description: 'Stage manager window: refresh when a token changes level',
+            context: this._hookContext,
+            priority: 5,
+            callback: (_token, changes) => {
+                // --- BEGIN - HOOKMANAGER CALLBACK ---
+                if (foundry.utils.hasProperty(changes ?? {}, 'level')) refresh();
+                // --- END - HOOKMANAGER CALLBACK ---
+            }
+        });
         HookManager.registerSettingChangeCallback({
             description: 'Stage manager window: refresh when the stored assignments change',
             context: this._hookContext,
@@ -435,6 +457,47 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                 for (const zone of root.querySelectorAll('.blacksmith-stage-drop.is-over')) zone.classList.remove('is-over');
             });
         }
+        // A token chip moves to another level of its own scene. The scene is remembered on dragstart because a drag
+        // over a lane can read only its types, not its data.
+        for (const chip of root.querySelectorAll('[data-stage-token]')) {
+            chip.addEventListener('dragstart', (event) => {
+                this._dragging = true;
+                this._dragToken = { sceneId: chip.dataset.sceneId, tokenId: chip.dataset.tokenId };
+                event.dataTransfer.setData(TOKEN_MIME, chip.dataset.tokenId);
+                event.dataTransfer.effectAllowed = 'move';
+            });
+            chip.addEventListener('dragend', () => {
+                this._dragging = false;
+                this._dragToken = null;
+                for (const lane of root.querySelectorAll('.blacksmith-stage-level.is-token-over')) lane.classList.remove('is-token-over');
+            });
+        }
+        for (const lane of root.querySelectorAll('[data-token-drop]')) {
+            const accepts = (event) => event.dataTransfer.types.includes(TOKEN_MIME) && this._dragToken?.sceneId === lane.dataset.tokenDrop;
+            lane.addEventListener('dragover', (event) => {
+                if (!accepts(event)) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                lane.classList.add('is-token-over');
+            });
+            lane.addEventListener('dragleave', (event) => {
+                if (!lane.contains(event.relatedTarget)) lane.classList.remove('is-token-over');
+            });
+            lane.addEventListener('drop', async (event) => {
+                if (!accepts(event)) return;
+                event.preventDefault();
+                lane.classList.remove('is-token-over');
+                const { sceneId, tokenId } = this._dragToken;
+                this._dragging = false;
+                this._dragToken = null;
+                try {
+                    await StageManager.moveToken(sceneId, tokenId, lane.dataset.levelId);
+                } catch (error) {
+                    notify(error.message);
+                }
+                this.render();
+            });
+        }
         // Reordering: drag a card by its grip, and drop it above or below another card.
         for (const grip of root.querySelectorAll('[data-stage-grip]')) {
             grip.addEventListener('dragstart', (event) => {
@@ -488,7 +551,8 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
 
         for (const zone of root.querySelectorAll('[data-stage-drop]')) {
             zone.addEventListener('dragover', (event) => {
-                if (this._reordering) return;
+                // A token over a lane's people zone is for the lane, which takes it as it bubbles.
+                if (this._reordering || event.dataTransfer.types.includes(TOKEN_MIME)) return;
                 event.preventDefault();
                 event.dataTransfer.dropEffect = 'move';
                 zone.classList.add('is-over');
@@ -497,7 +561,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                 if (!zone.contains(event.relatedTarget)) zone.classList.remove('is-over');
             });
             zone.addEventListener('drop', async (event) => {
-                if (event.dataTransfer.types.includes(STAGE_MIME)) return;
+                if (event.dataTransfer.types.includes(STAGE_MIME) || event.dataTransfer.types.includes(TOKEN_MIME)) return;
                 // A scene dropped on a card is not for this zone; the window adds it.
                 if (StageManager.sceneFromDrop(event.dataTransfer.getData('text/plain'))) {
                     zone.classList.remove('is-over');

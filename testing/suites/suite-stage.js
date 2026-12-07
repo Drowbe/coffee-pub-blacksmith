@@ -203,6 +203,41 @@ export default {
                 expect('a hidden level has no lane', shown.map((l) => l.id), ['attic', 'ground']);
                 expect('someone on it is on no lane at all', shown.flatMap((l) => l.people).some((p) => p.id === 'b'), false);
                 expect('one visible level is no lanes', StageManager._lanes(house, people, { canSee: (l) => l.id === 'attic' }), []);
+
+                // A token is placed by its own level, by the same rule as a person.
+                const tokens = [{ id: 't1', levelId: 'cellar' }, { id: 't2', levelId: null }, { id: 't3', levelId: 'attic' }];
+                const withTokens = StageManager._lanes(house, people, { tokens });
+                expect('a token sits on its own level', withTokens.find((l) => l.id === 'cellar').tokens.map((t) => t.id), ['t1']);
+                expect('a token with no level lands on the initial level', withTokens.find((l) => l.id === 'ground').tokens.map((t) => t.id), ['t2']);
+                expect('no tokens given is no tokens', lanes.every((l) => l.tokens.length === 0), true);
+            }
+        },
+        {
+            id: 'levels-move-token',
+            label: 'The GM can move a token to another level of its scene, owner connected or not',
+            tier: 'headless',
+            note: 'GM only. Needs a scene with more than one level and a token on it. Moves the token to another level and back.',
+            run: async ({ expect }) => {
+                if (!game.user?.isGM) throw new Error('GM only -- the check moves a token.');
+                const StageManager = await manager();
+                const { levelsOf } = await import('../../scripts/manager-stage.js');
+                const scene = game.scenes.contents.find((s) => levelsOf(s).length > 1 && s.tokens.size);
+                if (!scene) throw new Error('Needs a scene with more than one level and a token on it (Foundry v14).');
+                const token = scene.tokens.contents[0];
+                const home = token._source.level;
+                const away = levelsOf(scene).find((l) => l.id !== home).id;
+                try {
+                    expect('the move reports it landed', await StageManager.moveToken(scene.id, token.id, away), true);
+                    expect('the token is on the new level', token._source.level, away);
+                    expect('its elevation is inside that level', scene.levels.get(away).clampElevation(token._source.elevation, token._source.depth), token._source.elevation);
+                    expect('moving to where it is is a no-op that succeeds', await StageManager.moveToken(scene.id, token.id, away), true);
+                } finally {
+                    await StageManager.moveToken(scene.id, token.id, home);
+                }
+                expect('and back', token._source.level, home);
+                let refused = null;
+                try { await StageManager.moveToken(scene.id, token.id, 'no-such-level'); } catch (error) { refused = error.message; }
+                expect('a level the scene lacks is refused by name', typeof refused === 'string' && refused.includes('no such level'), true);
             }
         },
         {
