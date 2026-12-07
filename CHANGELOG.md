@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **CP Blacksmith: Gather Item, a region behaviour: double-click a tile to pick up what it holds** (`scripts/manager-gather.js`, `scripts/manager-region-behaviors.js`, `module.json`, `lang/en.json`). Name a tile and one or more items, and a player whose token is inside the region double-clicks the tile to put the items in their inventory: a chest, a puzzle piece, a berry bush. It can play a sound, hide the tile, switch itself off (**Only once**), and require a roll that meets a DC, which can be retried after a failure. A GM must be connected, since the GM's client does the writes. Restart Foundry so the new behaviour type is read. Verify: `testing/regions.md` steps 40-45; nothing has run in Foundry.
+
 ## [14.9.0]
 
 ### Added

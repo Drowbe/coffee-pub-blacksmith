@@ -15,6 +15,8 @@
 //   Post to Chat     A token walks in, and read-aloud text is posted to chat as a card (`api.chatCards`).
 //   Change Movement  A token enters, and its movement type becomes swim, fly, crawl and so on, until it leaves.
 //   Party Movement   A token walks in, and the party's movement mode changes: Locked, Combat, Conga and so on.
+//   Gather Item      A tile in the region is double-clicked, and its items go to the character. The one
+//                    behaviour with no region event; what it does is in manager-gather.js.
 //
 // All are declared in module.json under `documentTypes.RegionBehavior`, and registered from `init` by
 // blacksmith.js once `module.api` exists. See documentation/api/api-regions.md.
@@ -24,6 +26,7 @@ import { playSound } from './api-core.js';
 import { HookManager } from './manager-hooks.js';
 import { getMovementTypes, setMovementType } from './token-movement.js';
 import { QuickRollsManager } from './manager-quick-rolls.js';
+import { resolveRoll } from './manager-gather.js';
 
 const L = (key) => `${MODULE.ID}.${key}`;
 const WHO = { player: 'A token a player owns', any: 'Any token' };
@@ -55,6 +58,13 @@ function rollChoices() {
     entries.sort((x, y) => byText(x.group, y.group) || byText(x.label, y.label));
     return Object.fromEntries(entries.map(({ group, value, label }) => [value, { group, label }]));
 }
+
+/** A dropdown of rolls. */
+// A quick roll is a library entry that can be deleted, and a stale id must not make the whole behaviour
+// invalid on load. Its absence is handled when the behaviour runs.
+const rollField = (fields, options) => new (class extends fields.StringField {
+    _isValidChoice(value) { return value.startsWith('quick:') || super._isValidChoice(value); }
+})(options);
 
 /** The `api` object, read at call time so it is the public surface a satellite would see. */
 const api = () => game.modules.get(MODULE.ID)?.api;
@@ -105,16 +115,12 @@ async function requestRollOnWalkIn(event) {
     const actor = token.actor;
 
     // A quick roll names the roll and brings its own DC, title and cinematic; the fields here win where set.
-    let quick = null;
-    if (this.roll.startsWith('quick:')) {
-        quick = QuickRollsManager.get(this.roll.slice('quick:'.length));
-        if (!quick) {
-            ui.notifications.warn(`${event.region?.name ?? 'A region'}: its Quick Roll is no longer in the library, so no roll was requested.`);
-            return;
-        }
+    const resolved = resolveRoll(this.roll, this.dice);
+    if (!resolved) {
+        ui.notifications.warn(`${event.region?.name ?? 'A region'}: its Quick Roll is no longer in the library, so no roll was requested.`);
+        return;
     }
-    const [type, value] = quick ? [quick.challenger.type, quick.challenger.value]
-        : this.roll === 'dice' ? ['dice', this.dice] : this.roll.split(':');
+    const { type, value, quick } = resolved;
     if (!value) return;
 
     await api()?.openRequestRollDialog({
@@ -330,11 +336,7 @@ export function registerRegionBehaviors() {
         label: 'Request a Roll',
         icon: 'fa-solid fa-dice-d20',
         fields: (fields) => ({
-            // A quick roll is a library entry that can be deleted, and a stale id must not make the whole
-            // behaviour invalid on load. Its absence is handled when the behaviour runs.
-            roll: new (class extends fields.StringField {
-                _isValidChoice(value) { return value.startsWith('quick:') || super._isValidChoice(value); }
-            })({
+            roll: rollField(fields, {
                 required: true, blank: false, initial: 'skill:prc', choices: rollChoices,
                 label: L('regionRequestRoll-Roll-Label'), hint: L('regionRequestRoll-Roll-Hint')
             }),
@@ -440,6 +442,56 @@ export function registerRegionBehaviors() {
             ...walkInFields(fields)
         }),
         events: { tokenMoveIn: { run: 'activeGM', handler: toggleTileOnWalkIn } },
+        reset: resetTile
+    });
+
+    regions.registerBehavior({
+        moduleId: MODULE.ID,
+        name: 'gatherItem',
+        label: 'Gather Item',
+        icon: 'fa-solid fa-hand',
+        fields: (fields) => ({
+            tile: new fields.DocumentUUIDField({
+                type: 'Tile', required: false, nullable: true, initial: null,
+                label: L('regionGatherItem-Tile-Label'), hint: L('regionGatherItem-Tile-Hint')
+            }),
+            items: new fields.SetField(new fields.DocumentUUIDField({ type: 'Item' }), {
+                label: L('regionGatherItem-Items-Label'), hint: L('regionGatherItem-Items-Hint')
+            }),
+            quantity: new fields.NumberField({
+                required: true, nullable: false, integer: true, min: 1, initial: 1,
+                label: L('regionGatherItem-Quantity-Label'), hint: L('regionGatherItem-Quantity-Hint')
+            }),
+            sound: new fields.FilePathField({
+                required: false, categories: ['AUDIO'],
+                label: L('regionGatherItem-Sound-Label'), hint: L('regionGatherItem-Sound-Hint')
+            }),
+            volume: new fields.AlphaField({
+                initial: 0.8,
+                label: L('regionGatherItem-Volume-Label'), hint: L('regionGatherItem-Volume-Hint')
+            }),
+            hideTile: new fields.BooleanField({
+                initial: true,
+                label: L('regionGatherItem-HideTile-Label'), hint: L('regionGatherItem-HideTile-Hint')
+            }),
+            once: new fields.BooleanField({
+                initial: true,
+                label: L('regionGatherItem-Once-Label'), hint: L('regionGatherItem-Once-Hint')
+            }),
+            roll: rollField(fields, {
+                required: true, blank: false, initial: 'none',
+                choices: () => ({ none: { label: 'No roll' }, ...rollChoices() }),
+                label: L('regionGatherItem-Roll-Label'), hint: L('regionGatherItem-Roll-Hint')
+            }),
+            dice: new fields.StringField({
+                required: false, blank: true, initial: '',
+                label: L('regionRequestRoll-Dice-Label'), hint: L('regionRequestRoll-Dice-Hint')
+            }),
+            dc: new fields.NumberField({
+                required: false, nullable: true, integer: true, min: 1, initial: null,
+                label: L('regionGatherItem-DC-Label'), hint: L('regionGatherItem-DC-Hint')
+            })
+        }),
         reset: resetTile
     });
 

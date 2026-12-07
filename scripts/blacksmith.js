@@ -158,6 +158,7 @@ import { TokenInteractionsAPI } from './api-token-interactions.js';
 import { InventoryAPI } from './api-inventory.js';
 import { EquipLocationsAPI } from './api-equip-locations.js';
 import { GMRequestAPI } from './api-gm-request.js';
+import { GatherManager } from './manager-gather.js';
 import { PartyAPI } from './api-party.js';
 import { NpcScalingAPI } from './api-npc-scaling.js';
 import { registerHandlebarsHelpers } from './utility-handlebars.js';
@@ -696,6 +697,7 @@ Hooks.once('ready', async () => {
         // leaves verified caller identity unavailable.
         LoadingProgressManager.logActivity("Initializing GM request envelope...");
         GMRequestAPI.initialize();
+        GatherManager.initialize();
         
         // Register the Blacksmith hook (after HookManager is initialized)
         LoadingProgressManager.logActivity("Registering hooks...");

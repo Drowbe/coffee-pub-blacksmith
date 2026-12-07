@@ -119,7 +119,8 @@
       "showToast": {},
       "postToChat": {},
       "changeMovement": {},
-      "partyMovement": {}
+      "partyMovement": {},
+      "gatherItem": {}
     }
   }
 }
