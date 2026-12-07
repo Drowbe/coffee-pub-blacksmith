@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **CP Blacksmith: Gather Item, a region behaviour: double-click a tile to pick up what it holds** (`scripts/manager-gather.js`, `scripts/manager-region-behaviors.js`, `module.json`, `lang/en.json`). Name a tile and one or more items, and a player whose token is inside the region double-clicks the tile to put the items in their inventory: a chest, a puzzle piece, a berry bush. It can play a sound, hide the tile, switch itself off (**Only once**), and require a roll that meets a DC, which can be retried after a failure. A GM must be connected, since the GM's client does the writes. Restart Foundry so the new behaviour type is read. Verify: `testing/regions.md` steps 40-45; nothing has run in Foundry.
+- **Reset Region on a behaviour's own sheet** (`scripts/manager-region-behaviors.js`). Each Blacksmith behaviour with **Only once** has a **Reset Region** button beside Update, doing what the rotate-left button on the region's Behaviors tab does. Its result is now a Blacksmith toast. Verify: `testing/regions.md` step 45.
+- **CP Blacksmith: Gather Item, a region behaviour: double-click a tile to pick up what it holds** (`scripts/manager-gather.js`, `scripts/manager-region-behaviors.js`, `module.json`, `lang/en.json`). Name a tile and one or more items, and a player whose token is inside the region double-clicks the tile to put the items in their inventory: a chest, a puzzle piece, a berry bush. It can play a sound, hide the tile, switch itself off (**Only once**), and require a roll that meets a DC: the roll window opens on that player's screen, nothing is posted to chat, and a failure can be retried. A GM must be connected, since the GM's client does the writes. Restart Foundry so the new behaviour type is read. Verify: `testing/regions.md` steps 40-45; nothing has run in Foundry.
 
 ## [14.9.0]
 

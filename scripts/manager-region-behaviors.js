@@ -285,6 +285,19 @@ async function resetTile() {
 
 // ===== THE RESET BUTTON =====
 
+/** Reset a region and say what that did. */
+async function resetRegion(region) {
+    const say = (subtitle) => api()?.toast?.show({ title: region.name, subtitle, icon: 'fa-solid fa-rotate-left', duration: 6 });
+    try {
+        const { reenabled, restored } = await api().regions.reset(region);
+        say(reenabled || restored
+            ? game.i18n.format(L('regionReset-Done'), { reenabled, restored })
+            : game.i18n.localize(L('regionReset-Nothing')));
+    } catch (error) {
+        say(error.message);
+    }
+}
+
 /** A Reset control in the Behaviors tab of a region's sheet, for the GM. Idempotent: the tab re-renders often. */
 function injectResetButton(app, html) {
     if (!game.user?.isGM) return;
@@ -297,18 +310,32 @@ function injectResetButton(app, html) {
     button.className = 'ui-control icon fa-solid fa-rotate-left blacksmith-region-reset';
     button.dataset.tooltip = game.i18n.localize(L('regionReset-Tooltip'));
     button.setAttribute('aria-label', button.dataset.tooltip);
-    button.addEventListener('click', async (event) => {
+    button.addEventListener('click', (event) => {
         event.preventDefault();
-        try {
-            const { reenabled, restored } = await api().regions.reset(app.document);
-            ui.notifications.info(reenabled || restored
-                ? game.i18n.format(L('regionReset-Done'), { reenabled, restored })
-                : game.i18n.localize(L('regionReset-Nothing')));
-        } catch (error) {
-            ui.notifications.error(error.message);
-        }
+        resetRegion(app.document);
     });
     controls.prepend(button);
+}
+
+/** The same reset, on the sheet of one of our behaviours that can be used up, beside its Update button. */
+function injectBehaviorResetButton(app, html) {
+    if (!game.user?.isGM) return;
+    const behavior = app.document;
+    if (!behavior?.type?.startsWith(`${MODULE.ID}.`) || !('once' in behavior.system)) return;
+    const root = html instanceof HTMLElement ? html : html?.[0];
+    const submit = root?.querySelector('button[type="submit"]');
+    if (!submit || root.querySelector('.blacksmith-region-reset')) return;
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'blacksmith-region-reset';
+    button.dataset.tooltip = game.i18n.localize(L('regionReset-Tooltip'));
+    button.innerHTML = '<i class="fa-solid fa-rotate-left"></i> Reset Region';
+    button.addEventListener('click', (event) => {
+        event.preventDefault();
+        resetRegion(behavior.parent);
+    });
+    submit.before(button);
 }
 
 // ===== REGISTRATION =====
@@ -326,6 +353,18 @@ export function registerRegionBehaviors() {
         callback: (app, html) => {
             // --- BEGIN - HOOKMANAGER CALLBACK ---
             injectResetButton(app, html);
+            // --- END - HOOKMANAGER CALLBACK ---
+        }
+    });
+
+    HookManager.registerHook({
+        name: 'renderRegionBehaviorConfig',
+        description: 'Regions: add a Reset control to a behaviour sheet',
+        context: 'regions',
+        priority: 3,
+        callback: (app, html) => {
+            // --- BEGIN - HOOKMANAGER CALLBACK ---
+            injectBehaviorResetButton(app, html);
             // --- END - HOOKMANAGER CALLBACK ---
         }
     });

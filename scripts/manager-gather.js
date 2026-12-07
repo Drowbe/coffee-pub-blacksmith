@@ -10,6 +10,8 @@
 //   - The region is the reach: the gathering token must be inside it.
 //   - The player's client only asks. The GM's client re-checks everything and does every write, so two players
 //     cannot both take the same thing.
+//   - A required roll opens the roll window on that player's screen, with no chat card (`api.rolls.promptRoll`).
+//     The GM's client asks for it (`api.gmRequest.askUser`) and judges the total.
 //
 // See documentation/api/api-regions.md.
 
@@ -22,10 +24,11 @@ import { QuickRollsManager } from './manager-quick-rolls.js';
 
 export const GATHER_TYPE = `${MODULE.ID}.gatherItem`;
 const OP = `${MODULE.ID}.gatherItem`;
+const ROLL_OP = `${MODULE.ID}.gatherRoll`;
 
-/** How long an unanswered roll request blocks a second one for the same token. */
-const PENDING_MS = 60000;
-const _pending = new Map();
+/** How long the GM's client waits on an open roll window. */
+const ROLL_TIMEOUT_MS = 300000;
+const _rolling = new Set();
 const _busy = new Set();
 
 /**
@@ -94,7 +97,7 @@ async function award(behavior, token, userId) {
     }
 }
 
-/** Post the roll request, and award only if it meets the DC. A failure can be tried again. */
+/** Ask the player for the roll, and award only if it meets the DC. A failure can be tried again. */
 async function rollFor(behavior, token, userId) {
     const system = behavior.system;
     const region = behavior.parent;
@@ -104,28 +107,26 @@ async function rollFor(behavior, token, userId) {
     if (dc === null) return tellGM(region, 'It asks for a roll but has no DC.');
 
     const key = `${behavior.uuid}|${token.id}`;
-    if (Date.now() - (_pending.get(key) ?? 0) < PENDING_MS) {
-        return tell(userId, 'Waiting on your roll', 'The request is in chat.', 'fa-solid fa-dice-d20');
-    }
-    _pending.set(key, Date.now());
-
-    let settled = false;
-    await game.modules.get(MODULE.ID).api.openRequestRollDialog({
-        silent: true,
-        title: roll.quick?.rollTitle || region.name,
-        initialType: roll.type,
-        initialValue: roll.value,
-        isCinematic: !!roll.quick?.isCinematic,
-        dc,
-        actors: [{ tokenId: token.id, actorId: token.actor.id, name: token.name }],
-        onRollComplete: ({ result }) => {
-            if (settled || !Number.isFinite(result?.total)) return;
-            settled = true;
-            _pending.delete(key);
-            if (result.total < dc) return tell(userId, 'No luck', `${token.name} came up empty.`, 'fa-solid fa-xmark');
-            award(behavior, token, userId).catch((error) => postConsoleAndNotification(MODULE.NAME, 'Gather Item: award failed', error, false, false));
+    if (_rolling.has(key)) return tell(userId, 'Already rolling', 'The roll window is open.', 'fa-solid fa-dice-d20');
+    _rolling.add(key);
+    try {
+        const answer = await GMRequestAPI.askUser(userId, ROLL_OP, {
+            tokenUuid: token.uuid, type: roll.type, value: roll.value, dc, title: roll.quick?.rollTitle || null
+        }, { timeout: ROLL_TIMEOUT_MS });
+        if (!answer?.ok) {
+            if (answer?.code !== GMRequestAPI.CODES.TIMEOUT) tellGM(region, `Could not get a roll for ${token.name} (${answer?.code ?? 'no answer'}).`);
+            return;
         }
-    });
+        // Closed without rolling: nothing is decided.
+        if (!Number.isFinite(answer.total)) return;
+        if (answer.total < dc) {
+            sendToastToUsers({ title: 'No luck', subtitle: `${token.name} came up empty (${answer.total}).`, icon: 'fa-solid fa-xmark', duration: 6 }, [...new Set([userId, ...gmIds()])]);
+            return;
+        }
+        await award(behavior, token, userId);
+    } finally {
+        _rolling.delete(key);
+    }
 }
 
 /** The op. Everything in the payload came from a client, so all of it is checked again. */
@@ -142,11 +143,20 @@ async function handleGather({ behaviorUuid, tokenUuid } = {}, user) {
     }
 
     if (behavior.system.roll === 'none') await award(behavior, token, user.id);
-    else await rollFor(behavior, token, user.id);
+    // Not awaited: the roll takes as long as the player does, and the request that got us here does not wait.
+    else rollFor(behavior, token, user.id).catch((error) => postConsoleAndNotification(MODULE.NAME, 'Gather Item: roll failed', error, false, false));
     return { ok: true };
 }
 
 // ===== THE PLAYER'S SIDE =====
+
+/** The user op: open the roll window here and hand back the total, or null if it was closed. */
+async function handleRoll({ tokenUuid, type, value, dc, title } = {}) {
+    const token = await fromUuid(tokenUuid);
+    if (!token?.actor) return { ok: false };
+    const result = await game.modules.get(MODULE.ID).api.rolls.promptRoll({ actor: token.actor, tokenId: token.id, type, value, dc, title });
+    return { ok: true, total: result?.roll?.total ?? null };
+}
 
 /** The live Gather Item behaviour whose tile is under a point on the viewed scene, or null. */
 function behaviorAt(point) {
@@ -223,6 +233,7 @@ export class GatherManager {
     /** Called once from `ready`, after the GM request envelope is installed. */
     static initialize() {
         GMRequestAPI.registerOp({ op: OP, handler: handleGather, module: MODULE.ID });
+        GMRequestAPI.registerUserOp({ op: ROLL_OP, handler: handleRoll, module: MODULE.ID });
         // Capture, so this runs before the canvas acts on the same press.
         window.addEventListener('pointerdown', onPointerDown, true);
         window.addEventListener('dblclick', (event) => {

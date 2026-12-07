@@ -123,7 +123,7 @@ A behaviour that should fire a single time switches itself off. Do it with `spen
 const { reenabled, restored } = await api.regions.reset(region); // a RegionDocument or its UUID; GM only
 ```
 
-Both are on the GM's side: `reset` throws for anyone else. The Behaviors tab of a region's sheet carries a Reset button for the GM that calls it. A behaviour that uses a bare `disabled: true` still works, but `reset` cannot tell it from a GM's choice and leaves it off.
+Both are on the GM's side: `reset` throws for anyone else. The Behaviors tab of a region's sheet carries a Reset button for the GM that calls it, and so does the sheet of each Blacksmith behaviour that has Only once. A behaviour that uses a bare `disabled: true` still works, but `reset` cannot tell it from a GM's choice and leaves it off.
 
 ## Behaviours Blacksmith registers
 
@@ -139,7 +139,7 @@ Blacksmith uses this API for nine behaviours of its own, so a region can do thes
 | Post to Chat | `tokenMoveIn`, on the active GM's client | Posts read-aloud text as a themed card (`api.chatCards`), public or whispered to the mover and the GMs. Fields: title, text (a line per paragraph), icon, posted to, who sets it off, and only once |
 | Change Movement Type | `tokenEnter` and `tokenExit`, on the active GM's client | Sets a token's movement type (swim, fly, crawl and so on, whatever the system defines) while it is inside, and puts the previous one back when it leaves. Fields: movement type, put it back on leaving, who sets it off |
 | Change Party Movement Mode | `tokenMoveIn`, on the active GM's client | Sets the party's movement mode (Wander, Locked, Combat, Conga, Fastest Path, Request), exactly as choosing it from the menubar does, unless it is already that mode. Fields: party movement mode, who sets it off, and only once |
-| Gather Item | None: a double-click on its tile | Puts its items into the inventory of the user's token inside the region (`api.inventory`), after an optional roll against a DC. The user's client asks the GM's (`api.gmRequest`), which does every write, so a GM must be connected. Can hide the tile and switch itself off; a reset undoes both, and leaves the items where they went. Fields: tile, items, quantity, sound, volume, hide the tile, only once, roll required, dice formula, DC. One Gather Item per tile; a double-click that lands on a token goes to the token |
+| Gather Item | None: a double-click on its tile | Puts its items into the inventory of the user's token inside the region (`api.inventory`), after an optional roll against a DC (the roll window on the user's screen, `api.rolls.promptRoll`, with no chat card; a Quick Roll's cinematic setting does not apply). The user's client asks the GM's (`api.gmRequest`), which does every write, so a GM must be connected. Can hide the tile and switch itself off; a reset undoes both, and leaves the items where they went. Fields: tile, items, quantity, sound, volume, hide the tile, only once, roll required, dice formula, DC. One Gather Item per tile; a double-click that lands on a token goes to the token |
 
 Request a Roll uses a walk-in, so a token created inside the region or dropped there by a teleport does not set it off. Show Callout follows presence, so those do open it.
 
