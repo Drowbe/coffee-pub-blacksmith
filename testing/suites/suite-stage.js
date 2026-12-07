@@ -229,7 +229,7 @@ export default {
                 try {
                     expect('the move reports it landed', await StageManager.moveToken(scene.id, token.id, away), true);
                     expect('the token is on the new level', token._source.level, away);
-                    expect('its elevation is inside that level', scene.levels.get(away).clampElevation(token._source.elevation, token._source.depth), token._source.elevation);
+                    expect('it is at that level\'s base elevation', token._source.elevation, scene.levels.get(away).elevation.base);
                     expect('moving to where it is is a no-op that succeeds', await StageManager.moveToken(scene.id, token.id, away), true);
                 } finally {
                     await StageManager.moveToken(scene.id, token.id, home);

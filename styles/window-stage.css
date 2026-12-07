@@ -458,3 +458,62 @@
 .blacksmith-stage-tool-window .blacksmith-stage-divider + .blacksmith-stage-tokens {
     margin-top: 4px;
 }
+
+/* FOLDED CARDS. A card can be folded to its title bar. The body is hidden, not removed, so the zones and the tokens
+   are still there to open into, and what a folded card still says (who is on it, whether tokens are still to deploy)
+   sits in the title bar as a row of small faces. */
+.blacksmith-stage-tool-window .blacksmith-stage-card.is-collapsed .blacksmith-tool-card-body,
+.blacksmith-stage-tool-window .blacksmith-stage-card.is-collapsed .blacksmith-stage-permission {
+    display: none;
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-peek {
+    display: none;
+    align-items: center;
+    gap: 3px;
+    margin-left: 4px;
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-card.is-collapsed .blacksmith-stage-peek {
+    display: inline-flex;
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-mini {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: var(--blacksmith-radius-md, 4px);
+    background: var(--blacksmith-tool-surface-raised);
+    color: var(--blacksmith-tool-text);
+    font-size: 0.7em;
+    overflow: hidden;
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-mini img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-mini.is-offline {
+    opacity: 0.45;
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-mini-more {
+    color: var(--blacksmith-tool-text);
+    font-size: 0.8em;
+}
+
+.blacksmith-stage-tool-window .blacksmith-stage-peek-warn {
+    color: var(--blacksmith-status-warning);
+    font-size: 0.85em;
+}
+
+/* A folded title bar a person is held over: it will take them, and opens if they stay. */
+.blacksmith-stage-tool-window .blacksmith-stage-card .blacksmith-tool-card-head.is-drop-head {
+    outline: 2px solid var(--blacksmith-color-brand-accent);
+    outline-offset: -2px;
+    background: var(--blacksmith-tool-surface-selected);
+}

@@ -77,6 +77,9 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         'stage-activate': (_event, target, win) => win?._activate(target?.dataset?.sceneId),
         'stage-menu': (event, target, win) => win?._openMenu(event, target),
         'stage-deploy-one': (_event, target, win) => win?._deployOne(target?.dataset?.sceneId, target?.dataset?.actorId),
+        'stage-collapse': (_event, target, win) => win?._toggleCollapse(target?.dataset?.sceneId),
+        'stage-expand-all': (_event, _target, win) => win?._setAllCollapsed(false),
+        'stage-collapse-all': (_event, _target, win) => win?._setAllCollapsed(true),
         'stage-release': (_event, target, win) => win?._release(target?.dataset?.userId),
         'stage-away': (_event, target, win) => win?._toggleAway(target?.dataset?.userId),
         'stage-set-menu': (event, target, win) => win?._openSetMenu(event, target),
@@ -107,8 +110,22 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         if (this._setFilter && !sets.some((set) => set.id === this._setFilter)) this._setFilter = null;
         const stages = StageManager.stages({ setId: this._setFilter });
         const lobby = StageManager.lobbyOn();
+        const folded = game.settings.get(MODULE.ID, 'stageCollapsed') ?? {};
 
         const cards = stages.map((stage) => {
+            // Folded to the title bar? What this GM chose wins; with no choice, a scene nobody is on, that is not the
+            // active scene and not the one being looked at, starts folded.
+            const collapsed = typeof folded[stage.id] === 'boolean'
+                ? folded[stage.id]
+                : !(stage.isActive || stage.isGMView || stage.people.length);
+            // What a folded card still tells you: who is on it, and whether tokens are still to deploy.
+            const peekFaces = stage.people.slice(0, 5).map((p) => `<span class="blacksmith-stage-mini${p.active ? '' : ' is-offline'}">${p.portrait ? `<img src="${esc(p.portrait)}" alt="" draggable="false">` : `<i class="fa-solid ${p.isGM ? 'fa-crown' : 'fa-user'}"></i>`}</span>`).join('');
+            const peekMore = stage.people.length > 5 ? `<span class="blacksmith-stage-mini-more">+${stage.people.length - 5}</span>` : '';
+            const undeployed = stage.tokens.show && [...stage.tokens.actors, ...stage.tokens.npcs].some((t) => !t.present);
+            const peekTip = [stage.people.map((p) => p.name).join(', '), undeployed ? 'Some tokens are not deployed.' : ''].filter(Boolean).join(' ');
+            const peek = peekFaces || undeployed
+                ? `<span class="blacksmith-stage-peek" data-tooltip="${esc(peekTip)}">${peekFaces}${peekMore}${undeployed ? '<i class="fa-solid fa-circle-exclamation blacksmith-stage-peek-warn"></i>' : ''}</span>`
+                : '';
             const badges = [
                 stage.isActive ? '<span class="blacksmith-badge blacksmith-badge-accent">Active</span>' : '',
                 stage.isLobby && lobby ? '<span class="blacksmith-badge blacksmith-badge-info">Lobby</span>' : '',
@@ -148,7 +165,8 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                         : `<span class="blacksmith-tool-dropzone-hint">Nobody here. Drop a player to send them${levelId ? ' to this level' : ''}.</span>`}
                 </div>`;
             };
-            const tokenFace = (t) => (t.img ? `<img src="${esc(t.img)}" alt="">` : '<i class="fa-solid fa-user"></i>');
+            // The picture must not be draggable itself: an image is its own drag source and would take the drag from the chip.
+            const tokenFace = (t) => (t.img ? `<img src="${esc(t.img)}" alt="" draggable="false">` : '<i class="fa-solid fa-user"></i>');
             // A token on a level. It is the token that moves, so a drag carries the token and works with its owner offline.
             const placedToken = (t) => `<span class="blacksmith-stage-token is-placed${t.isNpc ? ' is-npc' : ''}" draggable="true" data-stage-token data-scene-id="${esc(stage.id)}" data-token-id="${esc(t.id)}" data-tooltip="${esc(t.name)}: drag to another level to move this token">${tokenFace(t)}</span>`;
             // A scene with more than one level: a lane per level, top floor first, each with its own eye. The lane is
@@ -182,13 +200,15 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                 : '';
 
             return `
-                <div class="blacksmith-tool-card is-static blacksmith-stage-card${stage.isActive ? ' is-active-stage' : ''}" data-stage-id="${esc(stage.id)}"${stage.thumb ? ` style="--stage-thumb: url('${esc(encodeURI(thumbnailUrl(stage.thumb)).replace(/'/g, '%27'))}')"` : ''}>
-                    <div class="blacksmith-tool-card-head">
+                <div class="blacksmith-tool-card is-static blacksmith-stage-card${stage.isActive ? ' is-active-stage' : ''}${collapsed ? ' is-collapsed' : ''}" data-stage-id="${esc(stage.id)}"${stage.thumb ? ` style="--stage-thumb: url('${esc(encodeURI(thumbnailUrl(stage.thumb)).replace(/'/g, '%27'))}')"` : ''}>
+                    <div class="blacksmith-tool-card-head" data-stage-head>
                         <span class="blacksmith-tool-card-summary">
+                            <button type="button" class="blacksmith-tool-btn is-icon" data-action="stage-collapse" data-stage-chevron data-scene-id="${esc(stage.id)}" data-tooltip="${collapsed ? 'Show who is here' : 'Fold to the title bar'}"><i class="fa-solid ${collapsed ? 'fa-chevron-right' : 'fa-chevron-down'}"></i></button>
                             <span class="blacksmith-stage-grip" draggable="true" data-stage-grip="${esc(stage.id)}" data-tooltip="Drag to reorder"><i class="fa-solid fa-grip-vertical"></i></span>
                             <span class="blacksmith-tool-card-title">${esc(stage.name)}${stage.navName && stage.navName !== stage.name ? ` (${esc(stage.navName)})` : ''}</span>
                             ${stage.isFavorite ? '<i class="fa-solid fa-heart blacksmith-stage-favorite" data-tooltip="Favorite: always listed first"></i>' : ''}
                             <span class="blacksmith-tool-card-badges">${badges}</span>
+                            ${peek}
                         </span>
                         <span class="blacksmith-tool-card-actions">
                             <button type="button" class="blacksmith-tool-btn is-icon${stage.isActive ? ' is-active' : ''}" data-action="stage-activate" data-scene-id="${esc(stage.id)}" data-tooltip="${stage.isActive ? 'This is the active scene' : 'Make this the active scene'}"${stage.isActive ? ' disabled' : ''}><i class="fa-solid fa-bullseye"></i></button>
@@ -233,6 +253,8 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
         return `<div class="blacksmith-stage-sets">
             <select class="blacksmith-stage-set-select" data-stage-set-select data-tooltip="Show a set of scenes">${options}</select>
             <button type="button" class="blacksmith-tool-btn is-icon" data-action="stage-set-menu" data-tooltip="Make a new set${this._setFilter ? ', or rename or delete this one' : ''}"><i class="fa-solid fa-pen"></i></button>
+            <button type="button" class="blacksmith-tool-btn is-icon" data-action="stage-expand-all" data-tooltip="Open every card shown"><i class="fa-solid fa-angles-down"></i></button>
+            <button type="button" class="blacksmith-tool-btn is-icon" data-action="stage-collapse-all" data-tooltip="Fold every card shown to its title bar"><i class="fa-solid fa-angles-up"></i></button>
         </div>`;
     }
 
@@ -421,6 +443,7 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
             const hide = () => {
                 win.classList.remove('is-dragging');
                 for (const zone of win.querySelectorAll('.blacksmith-stage-drop.is-over')) zone.classList.remove('is-over');
+                for (const head of win.querySelectorAll('.is-drop-head')) head.classList.remove('is-drop-head');
             };
             win.addEventListener('dragenter', show);
             win.addEventListener('dragleave', (event) => {
@@ -569,20 +592,101 @@ export class StageWindow extends BlacksmithToolWindowBaseV2 {
                 }
                 event.preventDefault();
                 zone.classList.remove('is-over');
-                this._dragging = false;
-                const users = StageManager.usersFromDrop(event.dataTransfer.getData('text/plain'));
-                if (!users.length) {
-                    notify('Drop a player chip here, or a player or a character from the sidebar.');
-                    return;
-                }
-                try {
-                    for (const user of users) await StageManager.moveUser(user.id, zone.dataset.stageDrop, zone.dataset.levelId || null);
-                } catch (error) {
-                    notify(error.message);
-                }
-                this.render();
+                await this._dropPeople(event, zone.dataset.stageDrop, zone.dataset.levelId || null);
             });
         }
+
+        // A card folded to its title bar has no zone to drop on, so its title bar takes the drop (the scene's start
+        // level) and, held over for a moment, opens the card so the lane can be picked. Only people: a token moves
+        // within its own scene and a card is reordered by its grip.
+        for (const card of root.querySelectorAll('[data-stage-id]')) {
+            const head = card.querySelector('[data-stage-head]');
+            if (!head) continue;
+            const folded = () => card.classList.contains('is-collapsed');
+            const forPeople = (event) => !this._reordering
+                && !event.dataTransfer.types.includes(STAGE_MIME) && !event.dataTransfer.types.includes(TOKEN_MIME);
+            const settle = () => {
+                clearTimeout(card._openTimer);
+                card._openTimer = null;
+                head.classList.remove('is-drop-head');
+            };
+            head.addEventListener('dragover', (event) => {
+                if (!folded() || !forPeople(event)) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                head.classList.add('is-drop-head');
+                card._openTimer ??= setTimeout(() => {
+                    card._openTimer = null;
+                    if (head.classList.contains('is-drop-head')) this._applyCollapsed(card, false);
+                }, 600);
+            });
+            head.addEventListener('dragleave', (event) => {
+                if (!head.contains(event.relatedTarget)) settle();
+            });
+            head.addEventListener('drop', async (event) => {
+                if (!folded() || !forPeople(event)) return;
+                settle();
+                // A scene dropped here is for the window, which adds it.
+                if (StageManager.sceneFromDrop(event.dataTransfer.getData('text/plain'))) return;
+                event.preventDefault();
+                await this._dropPeople(event, card.dataset.stageId, null);
+            });
+        }
+    }
+
+    /** People dropped on a scene, or on one of its levels: a player chip, or a player or character from the sidebar. */
+    async _dropPeople(event, sceneId, levelId) {
+        this._dragging = false;
+        const users = StageManager.usersFromDrop(event.dataTransfer.getData('text/plain'));
+        if (!users.length) {
+            notify('Drop a player chip here, or a player or a character from the sidebar.');
+            return;
+        }
+        try {
+            for (const user of users) await StageManager.moveUser(user.id, sceneId, levelId);
+        } catch (error) {
+            notify(error.message);
+        }
+        this.render();
+    }
+
+    // ==============================================================
+    // ===== FOLDING CARDS ==========================================
+    // ==============================================================
+
+    /**
+     * Fold or open one card, in the page and in what this GM remembers. The page is changed in place rather than
+     * redrawn, so it works mid-drag (the title bar opens a folded card while a chip is held over it).
+     */
+    _applyCollapsed(card, collapsed) {
+        this._paintCollapsed(card, collapsed);
+        void this._rememberCollapsed({ [card.dataset.stageId]: collapsed });
+    }
+
+    /** The page half of folding: the class that hides the body, and the chevron that says which way it goes. */
+    _paintCollapsed(card, collapsed) {
+        card.classList.toggle('is-collapsed', collapsed);
+        const button = card.querySelector('[data-stage-chevron]');
+        button?.querySelector('i')?.setAttribute('class', `fa-solid ${collapsed ? 'fa-chevron-right' : 'fa-chevron-down'}`);
+        button?.setAttribute('data-tooltip', collapsed ? 'Show who is here' : 'Fold to the title bar');
+    }
+
+    /** Keep what the GM chose, for the scenes that still exist: a deleted scene's entry would only sit there. */
+    async _rememberCollapsed(choices) {
+        const kept = Object.fromEntries(Object.entries(game.settings.get(MODULE.ID, 'stageCollapsed') ?? {}).filter(([id]) => game.scenes.has(id)));
+        await game.settings.set(MODULE.ID, 'stageCollapsed', { ...kept, ...choices });
+    }
+
+    _toggleCollapse(sceneId) {
+        const card = this.element?.querySelector(`[data-stage-id="${CSS.escape(sceneId ?? '')}"]`);
+        if (card) this._applyCollapsed(card, !card.classList.contains('is-collapsed'));
+    }
+
+    /** Fold or open every card the panel is showing (a set filter limits it to that set's). */
+    _setAllCollapsed(collapsed) {
+        const cards = [...(this.element?.querySelectorAll('[data-stage-id]') ?? [])];
+        for (const card of cards) this._paintCollapsed(card, collapsed);
+        void this._rememberCollapsed(Object.fromEntries(cards.map((card) => [card.dataset.stageId, collapsed])));
     }
 
     /** The dropdown picks which set the panel shows. */

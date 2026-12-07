@@ -5795,6 +5795,16 @@ export const registerSettings = () => {
 		default: { assignments: {}, extras: [], order: [], favorites: [], sets: [], lobbyScene: null, lobby: false }
 	});
 
+	// -- STAGE MANAGER: COLLAPSED CARDS --
+	// { sceneId: boolean } -- which cards this GM folded to their title bar, or opened. Client scope: it is a way of
+	// looking, not state the table shares. A scene with no entry follows the default in scripts/window-stage.js.
+	game.settings.register(MODULE.ID, 'stageCollapsed', {
+		scope: 'client',
+		config: false,
+		type: Object,
+		default: {}
+	});
+
 	// -- CHARACTER DELEGATION DEFAULTS --
 	// { actorId: [userId] }: who owned each character when the GM pressed Set as Default, for Reset to return to. World
 	// scope, only a GM writes it, and not shown in the settings sheet: the Character Delegation window is the only

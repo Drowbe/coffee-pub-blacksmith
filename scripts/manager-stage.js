@@ -371,9 +371,9 @@ export class StageManager {
      * connected, and whichever scene the GM is looking at. The move is core's own (`TokenDocument#move`), the one the
      * token HUD and the Change Level region use, so movement history, hooks and the owner's view all follow.
      *
-     * The elevation is clamped into the new level's range, as core's Change Level behavior does for its own moves: a
-     * token left at the old floor's elevation would sit outside the new floor's range. Walls and movement cost are
-     * ignored, because this is the GM placing a token, not the token walking there.
+     * The token lands at the new level's base elevation, as core's Change Level behavior places it: a token left at
+     * the old floor's elevation would sit outside the new floor's range. Walls and movement cost are ignored, because
+     * this is the GM placing a token, not the token walking there.
      * @param {string} sceneId
      * @param {string} tokenId
      * @param {string} levelId
@@ -387,9 +387,8 @@ export class StageManager {
         if (!scene || !token) throw new Error('Stage manager: that token is not on that scene.');
         if (!level) throw new Error('Stage manager: that scene has no such level.');
         if (token._source.level === level.id) return true;
-        const { elevation, depth } = token._source;
         const completed = await token.move(
-            { level: level.id, elevation: level.clampElevation(elevation, depth) },
+            { level: level.id, elevation: level.elevation.base },
             { animate: false, constrainOptions: { ignoreWalls: true, ignoreCost: true } }
         );
         return completed !== false && token._source.level === level.id;
