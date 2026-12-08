@@ -63,7 +63,7 @@ Returns the type. Throws a `TypeError` on a bad spec and an `Error` for a type a
 | `values` | The wildcards: `character`, `player`, `tile`, `items`, `roll`, `dc`, and any added by earlier behaviours |
 | `notifyGM(message)` | Report a setup problem to the GMs |
 
-Each behaviour on a tile says when it runs: on success, on failure, or always. Those that are due run in the order the GM added them. Return `false` to stop the ones after yours; if nothing ran before it, a successful use does not use the tile up. A thrown error is logged and stops the chain.
+Each behaviour on a tile says when it runs (`when`): `'success'`, `'failure'`, `'always'` or `'never'`, which disables it. A tile whose behaviours are all `'never'` shows no cue and cannot be used. Those that are due run in the order the GM added them. Return `false` to stop the ones after yours; if nothing ran before it, a successful use does not use the tile up. A thrown error is logged and stops the chain.
 
 What `run` may return:
 

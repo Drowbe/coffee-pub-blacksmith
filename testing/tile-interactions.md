@@ -22,3 +22,5 @@ Scope: `api-tile-interactions.js`, `manager-tile-interactions.js`, `manager-tile
 16. Outcomes. With a roll, give a tile Gather Items (On success), Show Toast (On failure) and Play Sound (Always). Expected: a failure plays the sound and shows your toast, with no automatic No luck toast for the player (the GM gets it); a success gives the items and plays the sound.
 17. Failure uses it up. Check it with Only once, then fail. Expected: the tile cannot be used until Reset.
 18. Wildcards. After Gather Items, Post to Chat with `{character} ({player}) finds {items} on {tile}: {roll} vs {dc}. {nothing}`. Expected: each is replaced and `{nothing}` stays as typed. Reopen the editor: Run when and the text are as saved.
+19. HUD reset. Right-click a used tile. Expected: a rotate-left button under the hand button; pressing it says it was reset, and the tile can be used again. A tile with no interaction has no such button.
+20. Disabled. Set one behavior to Never. Expected: the others run and it does not. Set them all to Never: no pointer, shimmer or roll, and double-click does nothing. Set one back: it works again.

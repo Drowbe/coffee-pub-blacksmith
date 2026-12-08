@@ -20,7 +20,7 @@ import { GMRequestAPI } from './api-gm-request.js';
 import { sendToastToUsers, ToastManager } from './api-toast.js';
 import { HookManager } from './manager-hooks.js';
 import { TileInteractionsAPI, TileInteractionsRegistry } from './api-tile-interactions.js';
-import { openTileInteractionWindow } from './window-tile-interaction.js';
+import { openTileInteractionWindow, resetTileInteraction } from './window-tile-interaction.js';
 import { resolveRoll } from './utility-roll-choices.js';
 
 const USE_OP = `${MODULE.ID}.useTile`;
@@ -43,10 +43,11 @@ function toast(userIds, title, subtitle, icon = 'fa-solid fa-hand-pointer', dura
 /** A setup problem, which is the GM's to hear about and not the player's. */
 const tellGM = (problem) => toast(gmIds(), 'Tile interactions', problem, 'fa-solid fa-triangle-exclamation', 10);
 
-/** The tile's interaction, if it can be used right now. */
+/** The tile's interaction, if it can be used right now. With every behaviour disabled, it cannot. */
 function usable(tile) {
     const data = TileInteractionsAPI.get(tile);
-    return data && !tile.hidden && !(data.once && data.used) ? data : null;
+    if (!data || tile.hidden || (data.once && data.used)) return null;
+    return data.behaviors.some((behavior) => behavior.when !== 'never') ? data : null;
 }
 
 // ===== REACH =====
@@ -397,23 +398,41 @@ function injectConfigButton(app, html) {
     submit.before(button);
 }
 
-/** A button on the tile's right-click HUD, lit when the tile has an interaction. */
-function injectHudButton(app, html) {
+/** One button for the tile's right-click HUD. */
+function hudButton({ className, tooltip, icon, onClick }) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = `control-icon ${className}`;
+    button.dataset.tooltip = tooltip;
+    button.setAttribute('aria-label', tooltip);
+    button.innerHTML = `<i class="${icon}" inert></i>`;
+    button.addEventListener('click', (event) => {
+        event.preventDefault();
+        onClick();
+    });
+    return button;
+}
+
+/** On the HUD: the editor, lit when the tile has an interaction, and for one that does, Reset. */
+function injectHudButtons(app, html) {
     const tile = app.document ?? app.object?.document;
     const column = rootOf(html)?.querySelector('.col.right');
     if (!game.user?.isGM || !tile || !column || column.querySelector('.blacksmith-tile-interaction-open')) return;
 
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = `control-icon blacksmith-tile-interaction-open${TileInteractionsAPI.get(tile) ? ' active' : ''}`;
-    button.dataset.tooltip = 'Tile interactions';
-    button.setAttribute('aria-label', 'Tile interactions');
-    button.innerHTML = '<i class="fa-solid fa-hand-pointer" inert></i>';
-    button.addEventListener('click', (event) => {
-        event.preventDefault();
-        openTileInteractionWindow(tile);
-    });
-    column.append(button);
+    const configured = !!TileInteractionsAPI.get(tile);
+    column.append(hudButton({
+        className: `blacksmith-tile-interaction-open${configured ? ' active' : ''}`,
+        tooltip: 'Tile interactions',
+        icon: 'fa-solid fa-hand-pointer',
+        onClick: () => openTileInteractionWindow(tile)
+    }));
+    if (!configured) return;
+    column.append(hudButton({
+        className: 'blacksmith-tile-interaction-hud-reset',
+        tooltip: 'Reset tile interactions',
+        icon: 'fa-solid fa-rotate-left',
+        onClick: () => resetTileInteraction(tile).catch((error) => log('reset failed', error))
+    }));
 }
 
 /** A pasted or duplicated tile starts unused. */
@@ -443,7 +462,7 @@ export class TileInteractionManager {
         });
 
         hook('renderTileConfig', 'add the editor button to the tile config', injectConfigButton);
-        hook('renderTileHUD', 'add the editor button to the tile HUD', injectHudButton);
+        hook('renderTileHUD', 'add the editor and reset buttons to the tile HUD', injectHudButtons);
         hook('preCreateTile', 'a copied tile starts unused', startUnused);
         hook('canvasReady', 'start drawing cues', startCues);
         hook('canvasTearDown', 'drop the cues with the scene', () => {

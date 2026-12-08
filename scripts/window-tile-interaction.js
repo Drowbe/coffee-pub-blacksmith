@@ -62,14 +62,20 @@ function interactionModel(source) {
     return new _Model(picked, { strict: false });
 }
 
-/** Which outcome runs a behaviour. It is the interaction's, not the behaviour's own settings. */
+/** Which outcome runs a behaviour, if any. It is the interaction's, not the behaviour's own settings. */
 const whenField = () => new foundry.data.fields.StringField({
     required: true, blank: false, initial: 'success',
-    choices: { success: 'On success', failure: 'On failure', always: 'Always' },
+    choices: { success: 'On success', failure: 'On failure', always: 'Always', never: 'Never (Disabled)' },
     label: L('tileInteraction-When-Label'), hint: L('tileInteraction-When-Hint')
 });
 
 const say = (subtitle) => ToastManager.show({ title: 'Tile interactions', subtitle, icon: 'fa-solid fa-hand-pointer', duration: 5 });
+
+/** Reset a tile and say what that did: the editor's button and the HUD's. */
+export async function resetTileInteraction(tile) {
+    const { reenabled, restored } = await TileInteractionsAPI.reset(tile);
+    say(reenabled || restored ? 'Reset. It can be used again.' : 'Nothing to reset.');
+}
 
 export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
 
@@ -198,10 +204,9 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
 
     async _reset() {
         this._collect();
-        const { reenabled, restored } = await TileInteractionsAPI.reset(this.tile);
+        await resetTileInteraction(this.tile);
         this.draft.used = false;
         for (const behavior of this.draft.behaviors) behavior.state = {};
-        say(reenabled || restored ? 'Reset. It can be used again.' : 'Nothing to reset.');
         return this.render();
     }
 
