@@ -86,8 +86,10 @@ What `run` may return:
 
 ```javascript
 await api.tileInteractions.set(tile, {
+  who: 'anyone',     // 'anyone', 'players' (a token a player owns), 'npcs' (one no player owns) or 'gm'
   reach: 1,          // squares; null for anywhere on the scene
-  cue: 'hover',      // 'hover', 'always' or 'none'
+  cue: 'hover',      // when the cue shows: 'hover', 'always' or 'none'
+  animation: 'pulse', // 'pulse', 'glint', 'outline' or 'sparkles'
   solidOnly: true,   // false: anywhere in the tile's rectangle, not only its visible art
   roll: 'none',      // or 'skill:prc', 'save:dex', 'ability:str', 'dice', 'quick:<id>'
   dice: '',

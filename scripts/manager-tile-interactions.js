@@ -10,7 +10,8 @@
 //   - The player's client only asks. The GM's client re-checks everything and does every write, so two players
 //     cannot both take the same thing. Reach is worked out from documents, because the GM may be elsewhere.
 //   - A required roll opens the roll window on that player's screen, with no chat card.
-//   - The cue is drawn above the map, where fog does not cover it, so it is only drawn where the tile is seen.
+//   - The cue (utility-tile-cues.js) is drawn above the map, where fog does not cover it, so it is only drawn
+//     where the tile is seen.
 //
 // See documentation/architecture/architecture-tile-interactions.md.
 
@@ -22,6 +23,7 @@ import { HookManager } from './manager-hooks.js';
 import { TileInteractionsAPI, TileInteractionsRegistry } from './api-tile-interactions.js';
 import { openTileInteractionWindow, resetTileInteraction } from './window-tile-interaction.js';
 import { resolveRoll } from './utility-roll-choices.js';
+import { TileCue } from './utility-tile-cues.js';
 
 const USE_OP = `${MODULE.ID}.useTile`;
 const ROLL_OP = `${MODULE.ID}.useTileRoll`;
@@ -48,6 +50,18 @@ function usable(tile) {
     const data = TileInteractionsAPI.get(tile);
     if (!data || tile.hidden || (data.once && data.used)) return null;
     return data.behaviors.some((behavior) => behavior.when !== 'never') ? data : null;
+}
+
+// ===== WHO =====
+
+/** Whether this user could use it with some token. NPC and GM-only tiles are the GM's alone. */
+const allowsUser = (data, user) => user.isGM || !['gm', 'npcs'].includes(data.who);
+
+/** Whether this token is of the kind that may use it. A player's token is one a player owns. */
+function allowsToken(data, token) {
+    if (data.who === 'players') return !!token.actor?.hasPlayerOwner;
+    if (data.who === 'npcs') return !token.actor?.hasPlayerOwner;
+    return true;
 }
 
 // ===== REACH =====
@@ -190,7 +204,8 @@ async function handleUse({ tileUuid, tokenUuid } = {}, user) {
     const token = await fromUuid(tokenUuid);
     if (tile?.documentName !== 'Tile' || token?.documentName !== 'Token') return { ok: false };
     const data = usable(tile);
-    if (!data || !token.actor?.testUserPermission(user, 'OWNER') || !inReach(token, tile, data.reach)) return { ok: false };
+    if (!data || !allowsUser(data, user) || !allowsToken(data, token)) return { ok: false };
+    if (!token.actor?.testUserPermission(user, 'OWNER') || !inReach(token, tile, data.reach)) return { ok: false };
 
     // Not awaited past here: a roll takes as long as the player does, and the request does not wait.
     const work = data.roll === 'none' ? perform(tile, token, user) : rollThenPerform(tile, token, user, data);
@@ -218,14 +233,14 @@ function canSee(tile) {
     return canvas.visibility.testVisibility(centre, { tolerance: Math.min(bounds.width, bounds.height) / 4 });
 }
 
-// Which tiles on the viewed scene can be used. Re-read twice a second, not every frame.
+// Which tiles on the viewed scene this user can use. Re-read twice a second, not every frame.
 let _list = { at: 0, entries: [] };
 function usableTiles() {
     if (performance.now() - _list.at > 500) {
         const entries = [];
         for (const tile of canvas.scene.tiles) {
             const data = usable(tile);
-            if (data) entries.push({ tile, data });
+            if (data && allowsUser(data, game.user)) entries.push({ tile, data });
         }
         _list = { at: performance.now(), entries };
     }
@@ -262,11 +277,12 @@ const selectedTokens = () => canvas.tokens.controlled.length
 
 /**
  * The token that uses the tile, or why there is none. A selected one first. Otherwise a player's own (their
- * character ahead of the rest), and for a GM the one player character in reach, since a GM owns everything.
- * @returns {{ token: TokenDocument|null, problem?: string }}
+ * character ahead of the rest), and for a GM the one likely token in reach, since a GM owns everything: a
+ * player's, or on an NPC tile an NPC.
+ * @returns {{ token: TokenDocument|null, title?: string, problem?: string }}
  */
-function reachingToken(tile, reach) {
-    const reaches = (token) => token.actor?.isOwner && inReach(token, tile, reach);
+function reachingToken(tile, data) {
+    const reaches = (token) => token.actor?.isOwner && allowsToken(data, token) && inReach(token, tile, data.reach);
     const selected = selectedTokens();
     const chosen = selected.find(reaches);
     if (chosen) return { token: chosen };
@@ -276,10 +292,15 @@ function reachingToken(tile, reach) {
         const own = others.find((token) => token.actor === game.user.character) ?? others[0];
         return own ? { token: own } : { token: null, problem: 'Move your character closer.' };
     }
-    if (selected.length) return { token: null, problem: `${selected[0].name} is not close enough.` };
-    const characters = others.filter((token) => token.actor.hasPlayerOwner);
-    if (characters.length === 1) return { token: characters[0] };
-    return { token: null, problem: characters.length ? 'Several characters are in reach. Select one.' : 'No character is close enough. Select a token that is.' };
+    if (selected.length) {
+        const right = selected.find((token) => allowsToken(data, token));
+        return right
+            ? { token: null, problem: `${right.name} is not close enough.` }
+            : { token: null, title: 'Cannot use it', problem: `${selected[0].name} is not who this tile is for.` };
+    }
+    const likely = data.who === 'npcs' ? others : others.filter((token) => token.actor.hasPlayerOwner);
+    if (likely.length === 1) return { token: likely[0] };
+    return { token: null, problem: likely.length ? 'Several tokens are in reach. Select one.' : 'Nobody is close enough. Select a token that is.' };
 }
 
 async function onDoubleClick(event) {
@@ -287,15 +308,20 @@ async function onDoubleClick(event) {
     const found = tileUnder(event);
     if (!found) return;
 
-    const { token, problem } = reachingToken(found.tile, found.data.reach);
+    const { token, title, problem } = reachingToken(found.tile, found.data);
     if (!token) {
-        ToastManager.show({ title: 'Out of reach', subtitle: problem, icon: 'fa-solid fa-hand-pointer', duration: 5 });
+        ToastManager.show({ title: title ?? 'Out of reach', subtitle: problem, icon: 'fa-solid fa-hand-pointer', duration: 5 });
         return;
     }
     const answer = await GMRequestAPI.request(USE_OP, { tileUuid: found.tile.uuid, tokenUuid: token.uuid });
-    if (answer?.code === GMRequestAPI.CODES.NO_ACTIVE_GM) {
-        ToastManager.show({ title: 'No GM connected', subtitle: 'This needs a GM in the world.', icon: 'fa-solid fa-hand-pointer', duration: 5 });
-    }
+    if (answer?.ok) return;
+    // A refusal is never silent: the pointer said this could be used.
+    const noGM = answer?.code === GMRequestAPI.CODES.NO_ACTIVE_GM;
+    ToastManager.show({
+        title: noGM ? 'No GM connected' : 'Cannot use it',
+        subtitle: noGM ? 'This needs a GM in the world.' : 'You cannot use this right now.',
+        icon: 'fa-solid fa-hand-pointer', duration: 5
+    });
 }
 
 // ===== THE CUE =====
@@ -303,7 +329,7 @@ async function onDoubleClick(event) {
 let _hovered = null;
 let _pointerSet = false;
 let _moveQueued = null;
-const _sprites = new Map();
+const _cues = new Map();
 
 /** Show the hand pointer over a tile that advertises itself, and give the canvas its own cursor back after. */
 function applyPointer(found) {
@@ -331,19 +357,19 @@ function onPointerMove(event) {
     });
 }
 
-function clearSprites(keep = new Set()) {
-    for (const [id, sprite] of _sprites) {
+function clearCues(keep = new Set()) {
+    for (const [id, cue] of _cues) {
         if (keep.has(id)) continue;
-        if (!sprite.destroyed) sprite.destroy();
-        _sprites.delete(id);
+        cue.destroy();
+        _cues.delete(id);
     }
 }
 
-/** A light copy of the tile's art over itself: steady on hover, pulsing for a tile that always shimmers. */
+/** Each tile's animation: all the time for one set to Always, otherwise only under the pointer. */
 function drawCues() {
     if (!canvas?.ready) return;
     const shown = new Set();
-    const pulse = Math.max(0, Math.sin(performance.now() / 600)) ** 2;
+    const time = performance.now() / 1000;
     for (const { tile, data } of usableTiles()) {
         const hovered = tile.id === _hovered;
         if (!hovered && data.cue !== 'always') continue;
@@ -351,22 +377,15 @@ function drawCues() {
         const mesh = tile.object.mesh;
         if (!mesh.texture || mesh.texture.valid === false) continue;
 
-        let sprite = _sprites.get(tile.id);
-        if (!sprite || sprite.destroyed) {
-            sprite = canvas.interface.addChild(new PIXI.Sprite(mesh.texture));
-            sprite.blendMode = PIXI.BLEND_MODES.ADD;
-            sprite.eventMode = 'none';
-            _sprites.set(tile.id, sprite);
+        let cue = _cues.get(tile.id);
+        if (!cue || cue.destroyed) {
+            cue = new TileCue(canvas.interface);
+            _cues.set(tile.id, cue);
         }
-        sprite.texture = mesh.texture;
-        sprite.position.copyFrom(mesh.position);
-        sprite.anchor.copyFrom(mesh.anchor);
-        sprite.scale.copyFrom(mesh.scale);
-        sprite.rotation = mesh.rotation;
-        sprite.alpha = hovered ? 0.35 : 0.3 * pulse;
+        cue.update(mesh, { animation: data.animation, hovered, time });
         shown.add(tile.id);
     }
-    clearSprites(shown);
+    clearCues(shown);
 }
 
 let _ticking = false;
@@ -466,7 +485,7 @@ export class TileInteractionManager {
         hook('preCreateTile', 'a copied tile starts unused', startUnused);
         hook('canvasReady', 'start drawing cues', startCues);
         hook('canvasTearDown', 'drop the cues with the scene', () => {
-            clearSprites();
+            clearCues();
             _list = { at: 0, entries: [] };
             _hovered = null;
         });

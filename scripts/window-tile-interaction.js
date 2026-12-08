@@ -9,9 +9,10 @@ import { BlacksmithWindowBaseV2 } from './window-base.js';
 import { ToastManager } from './api-toast.js';
 import { TileInteractionsAPI, TileInteractionsRegistry, TILE_INTERACTION_DEFAULTS } from './api-tile-interactions.js';
 import { rollChoices, rollField } from './utility-roll-choices.js';
+import { CUE_ANIMATIONS } from './utility-tile-cues.js';
 
 const L = (key) => `${MODULE.ID}.${key}`;
-const TRIGGER_KEYS = ['reach', 'cue', 'solidOnly', 'once'];
+const TRIGGER_KEYS = ['who', 'reach', 'cue', 'animation', 'solidOnly', 'once'];
 const ROLL_KEYS = ['roll', 'dice', 'dc', 'failUses'];
 
 /** The interaction's own settings, as a model, so they draw and clean like any behaviour's. */
@@ -21,14 +22,23 @@ function interactionModel(source) {
         static defineSchema() {
             const fields = foundry.data.fields;
             return {
+                who: new fields.StringField({
+                    required: true, blank: false, initial: TILE_INTERACTION_DEFAULTS.who,
+                    choices: { anyone: 'Anyone', players: 'Players', npcs: 'NPCs', gm: 'GM only' },
+                    label: L('tileInteraction-Who-Label'), hint: L('tileInteraction-Who-Hint')
+                }),
                 reach: new fields.NumberField({
                     required: false, nullable: true, integer: true, min: 1, initial: TILE_INTERACTION_DEFAULTS.reach,
                     label: L('tileInteraction-Reach-Label'), hint: L('tileInteraction-Reach-Hint')
                 }),
                 cue: new fields.StringField({
                     required: true, blank: false, initial: TILE_INTERACTION_DEFAULTS.cue,
-                    choices: { hover: 'On hover', always: 'Always (shimmer)', none: 'None (a secret)' },
+                    choices: { hover: 'On hover', always: 'Always', none: 'Never (a secret)' },
                     label: L('tileInteraction-Cue-Label'), hint: L('tileInteraction-Cue-Hint')
+                }),
+                animation: new fields.StringField({
+                    required: true, blank: false, initial: TILE_INTERACTION_DEFAULTS.animation, choices: CUE_ANIMATIONS,
+                    label: L('tileInteraction-Animation-Label'), hint: L('tileInteraction-Animation-Hint')
                 }),
                 solidOnly: new fields.BooleanField({
                     initial: TILE_INTERACTION_DEFAULTS.solidOnly,

@@ -18,6 +18,7 @@ A region does not follow a tile (a region attaches to a token only), so moving o
 | `scripts/window-tile-interaction.js` | The editor |
 | `scripts/utility-roll-choices.js` | The roll dropdown, shared with the Request a Roll region behaviour |
 | `scripts/utility-behavior-text.js` | Show Toast and Post to Chat, shared with the region behaviours |
+| `scripts/utility-tile-cues.js` | The cue animations: one shader on a mesh over the art |
 
 ## The record
 
@@ -26,7 +27,7 @@ A region does not follow a tile (a region attaches to a token only), so moving o
 ## A use
 
 1. The player's client hit-tests the double-click, picks the token, and asks the GM (`gmRequest` op).
-2. The GM's client re-checks the tile, the ownership and the reach.
+2. The GM's client re-checks the tile, who may use it, the ownership and the reach.
 3. With a roll, it asks that user (`askUser`), whose client opens `rolls.promptRoll` and returns the total. The GM compares it with the DC.
 4. It runs the behaviours due for that outcome, in order, and writes `used` and the states. A failure uses the tile up only with `failUses`; a success does when something ran, or when a passed roll had nothing to run.
 5. The automatic toast goes to the player too, unless a behaviour returned `announced`.
@@ -39,7 +40,7 @@ The request returns before the roll, so it does not time out while the player de
 - Foundry's `setCursor` writes the canvas cursor only when its mode changes, so the hand pointer is re-applied on each move, one frame later, and the canvas's own style is put back on leaving.
 - Foundry 14 places a tile by its texture anchor, 13 by its top-left corner (`tileBox`).
 - With core's Left-Click to Release Objects on, the first click of a double-click drops the token selection, so it is recorded on `pointerdown`.
-- The cue is an additive copy of the tile's texture in `canvas.interface`, which fog does not mask. It is drawn only where `canvas.visibility.testVisibility` passes, which returns false for a player on a scene without token vision, so that case is tested first.
+- The cue is an additive mesh in `canvas.interface`, which fog does not mask. Its shader reads the art's alpha for the shape, with 16px of padding for the outline glow. It is drawn only where `canvas.visibility.testVisibility` passes, which returns false for a player on a scene without token vision, so that case is tested first.
 
 ## Limits
 

@@ -9,7 +9,7 @@ Scope: `api-tile-interactions.js`, `manager-tile-interactions.js`, `manager-tile
 3. Use. With the character beside the chest, double-click. Expected: both items arrive, the table hears the sound, the tile hides, and the player and GM see one toast.
 4. Reach. From two squares away with Reach 1. Expected: Out of reach. From diagonally adjacent: it works. With Reach empty: it works from across the map.
 5. Reset. Press Reset in the editor. Expected: the tile is visible again and usable.
-6. Shimmer and fog. Set Cue to Always. Expected: a slow pulse. Move the character where the chest cannot be seen (behind a wall, in darkness): no shimmer and no pointer. Set Cue to None: no shimmer or pointer, and double-click still works.
+6. Cues and fog. Set Show cue to Always and try each Animation. Expected: it lines up with the art, also on a rotated, flipped or resized tile, and keeps up when the map is panned and zoomed. Move the character where the tile cannot be seen: no animation and no pointer. Set Show cue to On hover: it plays only under the pointer. Set Never: nothing, and double-click still works.
 7. Roll. Choose a skill and a DC. Expected: the roll window opens for that player only, headed with the skill, and nothing goes to chat. Under the DC: No luck, and it can be retried. At or over: the behaviors set to On success run.
 8. Move and copy. Move the tile, then copy and paste a used one. Expected: the moved tile still works where it is now, and the copy has the same settings and is unused.
 9. Two players. With a roll and Only once, both open the roll window and both pass. Expected: one gets the items; the other is told someone else got there first.
@@ -23,4 +23,5 @@ Scope: `api-tile-interactions.js`, `manager-tile-interactions.js`, `manager-tile
 17. Failure uses it up. Check it with Only once, then fail. Expected: the tile cannot be used until Reset.
 18. Wildcards. After Gather Items, Post to Chat with `{character} ({player}) finds {items} on {tile}: {roll} vs {dc}. {nothing}`. Expected: each is replaced and `{nothing}` stays as typed. Reopen the editor: Run when and the text are as saved.
 19. HUD reset. Right-click a used tile. Expected: a rotate-left button under the hand button; pressing it says it was reset, and the tile can be used again. A tile with no interaction has no such button.
-20. Disabled. Set one behavior to Never. Expected: the others run and it does not. Set them all to Never: no pointer, shimmer or roll, and double-click does nothing. Set one back: it works again.
+20. Disabled. Set one behavior to Never. Expected: the others run and it does not. Set them all to Never: no pointer, animation or roll, and double-click does nothing. Set one back: it works again.
+21. Who. Set Players: a player uses it; the GM with an NPC selected is told it is not for that token. Set NPCs, then GM only: the player gets no pointer or animation and nothing on double-click; the GM can use it, with an NPC for NPCs and any token for GM only.
