@@ -11,28 +11,17 @@
 
 import { MODULE } from './const.js';
 import { playSound } from './api-core.js';
-import { grantItem } from './api-inventory.js';
+import { itemFields, giveItems } from './utility-behavior-items.js';
 import { sendToastToUsers } from './api-toast.js';
 import { toastFields, toastConfig, chatFields, postTextCard, userAndGMs } from './utility-behavior-text.js';
 
 const L = (key) => `${MODULE.ID}.${key}`;
 
-async function gatherItems({ token, actor, settings, notifyGM }) {
-    const gained = [];
-    for (const itemUuid of settings.items) {
-        const item = await fromUuid(itemUuid);
-        const result = item
-            ? await grantItem({ targetActorUuid: actor.uuid, itemUuid, quantity: settings.quantity })
-            : null;
-        if (result?.ok) gained.push(settings.quantity > 1 ? `${item.name} x${settings.quantity}` : item.name);
-        else notifyGM(`Could not give ${item?.name ?? itemUuid} to ${token.name}${result?.code ? ` (${result.code})` : ''}.`);
-    }
+async function gatherItems({ token, settings, notifyGM }) {
+    const given = await giveItems(settings, token, notifyGM);
     // Nothing given at all: stop here, so the tile is not used up on a failure.
-    if (!gained.length) {
-        if (!settings.items.size) notifyGM('Gather Items has no items to give.');
-        return false;
-    }
-    return { values: { items: gained.join(', ') } };
+    if (!given.length) return false;
+    return { values: { items: given.join(', ') } };
 }
 
 /** The tile a visibility behaviour acts on: the one it names, or the one it is on. */
@@ -67,15 +56,7 @@ export function registerTileBehaviors() {
         name: 'gatherItems',
         label: 'Gather Items',
         icon: 'fa-solid fa-sack',
-        fields: (fields) => ({
-            items: new fields.SetField(new fields.DocumentUUIDField({ type: 'Item' }), {
-                label: L('tileGatherItems-Items-Label'), hint: L('tileGatherItems-Items-Hint')
-            }),
-            quantity: new fields.NumberField({
-                required: true, nullable: false, integer: true, min: 1, initial: 1,
-                label: L('tileGatherItems-Quantity-Label'), hint: L('tileGatherItems-Quantity-Hint')
-            })
-        }),
+        fields: itemFields,
         run: gatherItems
     });
 

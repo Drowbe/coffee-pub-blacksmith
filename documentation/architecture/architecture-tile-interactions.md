@@ -18,6 +18,7 @@ A region does not follow a tile (a region attaches to a token only), so moving o
 | `scripts/window-tile-interaction.js` | The editor |
 | `scripts/utility-roll-choices.js` | The roll dropdown, shared with the Request a Roll region behaviour |
 | `scripts/utility-behavior-text.js` | Show Toast and Post to Chat, shared with the region behaviours |
+| `scripts/utility-behavior-items.js` | Gather Items, shared with the region behaviour |
 | `scripts/utility-tile-cues.js` | The cue animations: one shader on a mesh over the art |
 
 ## The record

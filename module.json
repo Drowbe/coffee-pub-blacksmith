@@ -118,6 +118,7 @@
       "toggleTile": {},
       "showToast": {},
       "postToChat": {},
+      "gatherItems": {},
       "changeMovement": {},
       "partyMovement": {}
     }

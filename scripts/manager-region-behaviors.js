@@ -13,6 +13,7 @@
 //   Toggle Tile      A token walks in, and a tile on the scene is shown, hidden or flipped. A pit that appears.
 //   Show Toast       A token walks in, and a toast (`api.toast`) appears, as a small notice or a billboard.
 //   Post to Chat     A token walks in, and read-aloud text is posted to chat as a card (`api.chatCards`).
+//   Gather Items     A token walks in, and items go into its inventory (`api.inventory`). Something found underfoot.
 //   Change Movement  A token enters, and its movement type becomes swim, fly, crawl and so on, until it leaves.
 //   Party Movement   A token walks in, and the party's movement mode changes: Locked, Combat, Conga and so on.
 //
@@ -25,6 +26,8 @@ import { HookManager } from './manager-hooks.js';
 import { getMovementTypes, setMovementType } from './token-movement.js';
 import { rollChoices, rollField, resolveRoll } from './utility-roll-choices.js';
 import { longText, toastFields, toastConfig, chatFields, postTextCard, userAndGMs } from './utility-behavior-text.js';
+import { itemFields, giveItems } from './utility-behavior-items.js';
+import { sendToastToUsers } from './api-toast.js';
 
 const L = (key) => `${MODULE.ID}.${key}`;
 const WHO = { player: 'A token a player owns', any: 'Any token' };
@@ -140,6 +143,29 @@ async function postToChatOnWalkIn(event) {
         whisper: this.postedTo === 'mover' && event.user ? userAndGMs(event.user.id) : undefined
     });
     if (posted && this.once) await spend(this);
+}
+
+// ===== GATHER ITEMS =====
+
+/** One-time finds being handed out now: a party walking in together must not each get one. */
+const _gathering = new Set();
+
+async function gatherOnWalkIn(event) {
+    const token = walkedIn(this, event);
+    const uuid = this.parent.uuid;
+    if (!token || this.parent.disabled || _gathering.has(uuid)) return;
+    if (this.once) _gathering.add(uuid);
+    try {
+        const notifyGM = (problem) => sendToastToUsers(
+            { title: event.region?.name || 'Region', subtitle: problem, icon: 'fa-solid fa-triangle-exclamation', duration: 10 },
+            game.users.filter((user) => user.isGM && user.active).map((user) => user.id)
+        );
+        const given = await giveItems(this, token, notifyGM);
+        // Nothing given: leave it armed, so the find is not lost to a setup mistake.
+        if (given.length && this.once) await spend(this);
+    } finally {
+        _gathering.delete(uuid);
+    }
 }
 
 // ===== CHANGE MOVEMENT TYPE =====
@@ -484,6 +510,23 @@ export function registerRegionBehaviors() {
                 { run: 'activeGM', handler: function (event) { if (this.once && walkedIn(this, event)) return spend(this); } }
             ]
         }
+    });
+
+    regions.registerBehavior({
+        moduleId: MODULE.ID,
+        name: 'gatherItems',
+        label: 'Gather Items',
+        icon: 'fa-solid fa-sack',
+        fields: (fields) => ({
+            ...itemFields(fields),
+            ...walkInFields(fields),
+            // On by default here: items handed out on every visit is rarely what is wanted.
+            once: new fields.BooleanField({
+                initial: true,
+                label: L('regionCommon-Once-Label'), hint: L('regionCommon-Once-Hint')
+            })
+        }),
+        events: { tokenMoveIn: { run: 'activeGM', handler: gatherOnWalkIn } }
     });
 
     regions.registerBehavior({

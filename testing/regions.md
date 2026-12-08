@@ -47,3 +47,6 @@ A behaviour can only be registered during `init`, so the live test is a module t
 38. Change Party Movement Mode, already set. With the mode already Locked, walk in. Expected: no second toast, card or sound. With Only once on, the behavior then shows as disabled, and Reset brings it back.
 39. Change Party Movement Mode, Conga. Set *Conga* with a party leader set and walk the leader in. Expected: the party follows in a line. With no leader set, the usual no-leader notice appears.
 40. Reset Region on a behavior sheet. Let a Request a Roll with Only once fire, open that behavior's own sheet and press **Reset Region**. Expected: the behavior is on again and a toast says so. A Show Callout sheet has no such button.
+41. Gather Items. Add **CP Blacksmith: Gather Items** to a region with two items and walk a player token in. Expected: both arrive, no message, and the behavior shows as disabled; Reset Region arms it again.
+42. Gather Items, party. With Only once on, walk several player tokens in together. Expected: the items are given once.
+43. Gather Items, empty. With no items set, walk in. Expected: the GM is told and the behavior stays on.

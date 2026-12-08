@@ -1171,6 +1171,10 @@ async function showRollWindow(rollData) {
         
         postConsoleAndNotification(MODULE.NAME, `showRollWindow: Context data added:`, { messageId: dialogRollData.messageId, tokenId: dialogRollData.tokenId }, true, false);
         
+        // One roll window at a time. They share an id, so a second would take the first off the screen without
+        // closing it, and whoever was waiting on the first would wait for good.
+        await foundry.applications.instances.get(RollWindow.DEFAULT_OPTIONS.id)?.close({ animate: false });
+
         // Create and show the dialog
         const dialog = new RollWindow(dialogRollData);
         postConsoleAndNotification(MODULE.NAME, `showRollWindow: Creating RollWindow with data:`, dialogRollData, true, false);
@@ -1221,6 +1225,12 @@ class RollWindow extends BlacksmithWindowBaseV2 {
         super();
         this.rollData = rollData;
         postConsoleAndNotification(MODULE.NAME, `RollWindow constructor: Created with roll data`, rollData, true, false);
+    }
+
+    /** Every way of closing comes through here, and it is what answers `showRollWindow`. */
+    _onClose(options) {
+        super._onClose(options);
+        this.onClose?.();
     }
 
     /**
