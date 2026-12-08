@@ -54,11 +54,11 @@ void main() {
         float wave = 0.5 - 0.5 * cos(uTime * 3.9);
         light = (own * 0.35 + WARM * here.a * 0.24) * wave;
     } else if (uMode < 1.5) {
-        // Glint: a streak crosses from corner to corner, then waits.
+        // Glint: a thin, soft streak crosses from corner to corner, then waits.
         float along = (vUv.x * uSize.x + vUv.y * uSize.y) / (uSize.x + uSize.y);
-        float sweep = mod(uTime, 2.4) / 1.2 * 1.4 - 0.2;
-        float band = 1.0 - smoothstep(0.0, 0.14, abs(along - sweep));
-        light = WARM * band * here.a * 0.9;
+        float sweep = mod(uTime, 4.0) / 1.2 * 1.4 - 0.2;
+        float band = 1.0 - smoothstep(0.0, 0.055, abs(along - sweep));
+        light = WARM * band * here.a * 0.45;
     } else if (uMode < 2.5) {
         // Outline glow: light just outside the art's shape.
         float near = 0.0;
