@@ -6,7 +6,7 @@ Scope: `api-tile-interactions.js`, `manager-tile-interactions.js`, `manager-tile
 
 1. Editor. On the Tiles layer, right-click a chest tile and press the hand button; also open the tile's config and press **Interactions**. Expected: the same window each time, with Trigger, Roll and Add a behavior.
 2. Add and save. Add Gather Items (two items), Play Sound, and Show or Hide Tile (Hide it, tile empty). Type values, add another behavior and remove it. Expected: typed values survive. Save and reopen: everything is as it was, and the HUD button is lit.
-3. Hover. As a player on the Token layer, move over the chest. Expected: a hand pointer and the art brightens, lined up with the tile; both go when the pointer leaves. Transparent corners of the art do not react.
+3. Hover. As a player on the Token layer, move over the chest. Expected: a hand pointer and the art brightens, lined up with the tile; both go when the pointer leaves. With **Ignore transparent areas** on, transparent corners of the art do not react; off, they do.
 4. Use. With the character beside the chest, double-click. Expected: both items arrive, the table hears the sound, the tile hides, and the player and GM see one toast.
 5. Reach. From two squares away with Reach 1. Expected: Out of reach. From diagonally adjacent: it works. With Reach empty: it works from across the map.
 6. Reset. Press Reset in the editor. Expected: the tile is visible again and usable.
@@ -18,3 +18,6 @@ Scope: `api-tile-interactions.js`, `manager-tile-interactions.js`, `manager-tile
 12. Not stolen. Double-click a token standing on the tile (its sheet opens), and double-click the tile as the GM on the Tiles layer (tile config opens). Expected: nothing is gathered.
 13. GM elsewhere. With the GM viewing another scene, a player uses a tile. Expected: it works.
 14. Another module's behavior. In the console after reload, `api.tileInteractions.registerBehavior({ moduleId: 'coffee-pub-merchant', name: 'test', label: 'Test', fields: (f) => ({ note: new f.StringField() }), run: ({ settings }) => ({ summary: `said ${settings.note}` }) })`, add it to a tile and use it. Expected: it is in the Add list, its field is drawn, and the toast shows the note. Reload without registering it: the editor says it is not active and keeps it.
+15. Show Toast. Use a tile with it, shown to the user only, then to everyone. Expected: the toast appears on those screens, once each. Try a billboard.
+16. Post to Chat. Use a tile with two lines of text, posted to everyone, then to the user. Expected: one card with two paragraphs; the private one is seen by that player and the GM. With no text, the GM is told.
+17. Regions unchanged. Walk into a region with Show Toast and one with Post to Chat. Expected: both work as before.

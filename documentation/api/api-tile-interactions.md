@@ -77,6 +77,7 @@ A tile's behaviours run in the order the GM added them. Return `false` to stop t
 await api.tileInteractions.set(tile, {
   reach: 1,          // squares; null for anywhere on the scene
   cue: 'hover',      // 'hover', 'always' or 'none'
+  solidOnly: true,   // false: anywhere in the tile's rectangle, not only its visible art
   roll: 'none',      // or 'skill:prc', 'save:dex', 'ability:str', 'dice', 'quick:<id>'
   dice: '',
   dc: null,
@@ -92,3 +93,5 @@ await api.tileInteractions.set(tile, {
 | `coffee-pub-blacksmith.gatherItems` | `items`, `quantity` | Puts the items into the character's inventory. Stops the chain if none could be given |
 | `coffee-pub-blacksmith.playSound` | `sound`, `volume` | Plays the sound for the table |
 | `coffee-pub-blacksmith.tileVisibility` | `tile`, `action` | Shows, hides or flips this tile or another. A reset restores it |
+| `coffee-pub-blacksmith.showToast` | `title`, `subtitle`, `icon`, `size`, `animation`, `duration`, `shownTo` | Shows a toast to the player who used the tile, or to everyone |
+| `coffee-pub-blacksmith.postToChat` | `title`, `text`, `icon`, `postedTo` | Posts the text as a chat card, to everyone or whispered |

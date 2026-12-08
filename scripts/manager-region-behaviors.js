@@ -24,20 +24,13 @@ import { playSound } from './api-core.js';
 import { HookManager } from './manager-hooks.js';
 import { getMovementTypes, setMovementType } from './token-movement.js';
 import { rollChoices, rollField, resolveRoll } from './utility-roll-choices.js';
+import { longText, toastFields, toastConfig, chatFields, postTextCard, userAndGMs } from './utility-behavior-text.js';
 
 const L = (key) => `${MODULE.ID}.${key}`;
 const WHO = { player: 'A token a player owns', any: 'Any token' };
 
 /** The `api` object, read at call time so it is the public surface a satellite would see. */
 const api = () => game.modules.get(MODULE.ID)?.api;
-
-/** A multi-line text field. The sheet draws a StringField as one line; this one asks for a textarea. */
-const longText = (fields, options) => new (class extends fields.StringField {
-    _toInput(config) {
-        config.elementType = 'textarea';
-        return super._toInput(config);
-    }
-})(options);
 
 const calloutId = (region) => `${MODULE.ID}:region:${region.id}`;
 
@@ -133,14 +126,7 @@ const soundFor = (heardBy) => function (event) {
 /** One handler per audience, as with the sound: the toast is local, so each client that should see it shows it. */
 const toastFor = (shownTo) => function (event) {
     if (this.shownTo !== shownTo || !walkedIn(this, event)) return;
-    api()?.toast?.show({
-        title: this.title || event.region?.name || 'Region',
-        subtitle: this.subtitle || undefined,
-        icon: this.icon || undefined,
-        duration: this.duration,
-        size: this.size === 'normal' ? undefined : this.size,
-        animation: this.animation === 'none' ? undefined : this.animation
-    });
+    api()?.toast?.show(toastConfig(this, event.region?.name || 'Region'));
 };
 
 // ===== POST TO CHAT =====
@@ -148,22 +134,12 @@ const toastFor = (shownTo) => function (event) {
 /** Post the text as a themed card, once, from the active GM's client. A private one goes to the mover and the GMs. */
 async function postToChatOnWalkIn(event) {
     if (!walkedIn(this, event)) return;
-    const paragraphs = String(this.text ?? '').split(/\n+/).map((line) => line.trim()).filter(Boolean);
-    if (!paragraphs.length) return;
-
-    const whisper = this.postedTo === 'mover' && event.user
-        ? [...new Set([event.user.id, ...game.users.filter((user) => user.isGM).map((user) => user.id)])]
-        : undefined;
-    await api()?.chatCards?.post({
-        moduleId: MODULE.ID,
+    const posted = await postTextCard(this, {
         type: 'region-text',
-        whisper,
-        parts: [
-            { part: 'header', ...(this.icon ? { icon: this.icon } : {}), title: this.title || event.region?.name || 'Region' },
-            { part: 'prose', blocks: paragraphs.map((text) => ({ type: 'paragraph', text })) }
-        ]
+        fallbackTitle: event.region?.name || 'Region',
+        whisper: this.postedTo === 'mover' && event.user ? userAndGMs(event.user.id) : undefined
     });
-    if (this.once) await spend(this);
+    if (posted && this.once) await spend(this);
 }
 
 // ===== CHANGE MOVEMENT TYPE =====
@@ -493,32 +469,7 @@ export function registerRegionBehaviors() {
         label: 'Show Toast',
         icon: 'fa-solid fa-bullhorn',
         fields: (fields) => ({
-            title: new fields.StringField({
-                required: false, blank: true, initial: '',
-                label: L('regionShowToast-Title-Label'), hint: L('regionShowToast-Title-Hint')
-            }),
-            subtitle: new fields.StringField({
-                required: false, blank: true, initial: '',
-                label: L('regionShowToast-Subtitle-Label'), hint: L('regionShowToast-Subtitle-Hint')
-            }),
-            icon: new fields.StringField({
-                required: false, blank: true, initial: 'fa-solid fa-bullhorn',
-                label: L('regionShowToast-Icon-Label'), hint: L('regionShowToast-Icon-Hint')
-            }),
-            size: new fields.StringField({
-                required: true, blank: false, initial: 'normal',
-                choices: { normal: 'Notice (top of the screen)', small: 'Billboard: small', medium: 'Billboard: medium', large: 'Billboard: large', fullscreen: 'Billboard: full screen' },
-                label: L('regionShowToast-Size-Label'), hint: L('regionShowToast-Size-Hint')
-            }),
-            animation: new fields.StringField({
-                required: true, blank: false, initial: 'none',
-                choices: { none: 'None', pop: 'Pop', reveal: 'Reveal', pulse: 'Pulse', slam: 'Slam', shake: 'Shake' },
-                label: L('regionShowToast-Animation-Label'), hint: L('regionShowToast-Animation-Hint')
-            }),
-            duration: new fields.NumberField({
-                required: true, nullable: false, min: 0, initial: 8,
-                label: L('regionShowToast-Duration-Label'), hint: L('regionShowToast-Duration-Hint')
-            }),
+            ...toastFields(fields, L('regionShowToast-Title-Hint')),
             shownTo: new fields.StringField({
                 required: true, blank: false, initial: 'mover',
                 choices: { everyone: 'Everyone at the table', mover: 'Only the player who walked in' },
@@ -541,18 +492,7 @@ export function registerRegionBehaviors() {
         label: 'Post to Chat',
         icon: 'fa-solid fa-message',
         fields: (fields) => ({
-            title: new fields.StringField({
-                required: false, blank: true, initial: '',
-                label: L('regionPostToChat-Title-Label'), hint: L('regionPostToChat-Title-Hint')
-            }),
-            text: longText(fields, {
-                required: false, blank: true, initial: '',
-                label: L('regionPostToChat-Text-Label'), hint: L('regionPostToChat-Text-Hint')
-            }),
-            icon: new fields.StringField({
-                required: false, blank: true, initial: 'fa-solid fa-message',
-                label: L('regionPostToChat-Icon-Label'), hint: L('regionPostToChat-Icon-Hint')
-            }),
+            ...chatFields(fields, L('regionPostToChat-Title-Hint')),
             postedTo: new fields.StringField({
                 required: true, blank: false, initial: 'everyone',
                 choices: { everyone: 'Everyone at the table', mover: 'Only the player who walked in (and the GM)' },

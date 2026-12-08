@@ -23,7 +23,7 @@ const _types = new Map();
 
 /** A record's values where it states none. `reach: null` means from anywhere on the scene. */
 export const TILE_INTERACTION_DEFAULTS = Object.freeze({
-    reach: 1, cue: 'hover', roll: 'none', dice: '', dc: null, once: true, used: false
+    reach: 1, cue: 'hover', solidOnly: true, roll: 'none', dice: '', dc: null, once: true, used: false
 });
 
 function normalize(data) {
@@ -109,7 +109,7 @@ export const TileInteractionsAPI = {
     /**
      * Write a tile's interaction. One with no behaviours removes it. GM only.
      * @param {TileDocument} tile
-     * @param {object|null} data - `{ reach, cue, roll, dice, dc, once, used, behaviors: [{ type, settings }] }`
+     * @param {object|null} data - `{ reach, cue, solidOnly, roll, dice, dc, once, used, behaviors: [{ type, settings }] }`
      */
     async set(tile, data) {
         if (!game.user?.isGM) throw new Error('tileInteractions: only a GM can change a tile');

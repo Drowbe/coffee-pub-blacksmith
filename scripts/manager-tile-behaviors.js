@@ -6,10 +6,14 @@
 //   Gather Items      Put items into the inventory of the character using the tile.
 //   Play Sound        Play a sound for the table.
 //   Show or Hide Tile Show, hide or flip this tile or another.
+//   Show Toast        A toast for whoever used the tile, or the table.
+//   Post to Chat      Read-aloud text as a chat card.
 
 import { MODULE } from './const.js';
 import { playSound } from './api-core.js';
 import { grantItem } from './api-inventory.js';
+import { sendToastToUsers } from './api-toast.js';
+import { toastFields, toastConfig, chatFields, postTextCard, userAndGMs } from './utility-behavior-text.js';
 
 const L = (key) => `${MODULE.ID}.${key}`;
 
@@ -113,5 +117,49 @@ export function registerTileBehaviors() {
         }),
         run: setVisibility,
         reset: resetVisibility
+    });
+
+    interactions.registerBehavior({
+        moduleId: MODULE.ID,
+        name: 'showToast',
+        label: 'Show Toast',
+        icon: 'fa-solid fa-bullhorn',
+        fields: (fields) => ({
+            ...toastFields(fields, L('tileShowToast-Title-Hint')),
+            shownTo: new fields.StringField({
+                required: true, blank: false, initial: 'user',
+                choices: { everyone: 'Everyone at the table', user: 'Only the player who used it' },
+                label: L('regionShowToast-ShownTo-Label'), hint: L('tileShowToast-ShownTo-Hint')
+            })
+        }),
+        run: async ({ tile, token, user, settings }) => {
+            const recipients = settings.shownTo === 'everyone'
+                ? game.users.filter((other) => other.active).map((other) => other.id)
+                : [user.id];
+            await sendToastToUsers(toastConfig(settings, tile.name || token.name), recipients);
+        }
+    });
+
+    interactions.registerBehavior({
+        moduleId: MODULE.ID,
+        name: 'postToChat',
+        label: 'Post to Chat',
+        icon: 'fa-solid fa-message',
+        fields: (fields) => ({
+            ...chatFields(fields, L('tilePostToChat-Title-Hint')),
+            postedTo: new fields.StringField({
+                required: true, blank: false, initial: 'everyone',
+                choices: { everyone: 'Everyone at the table', user: 'Only the player who used it (and the GM)' },
+                label: L('regionPostToChat-PostedTo-Label'), hint: L('tilePostToChat-PostedTo-Hint')
+            })
+        }),
+        run: async ({ tile, token, user, settings, notifyGM }) => {
+            const posted = await postTextCard(settings, {
+                type: 'tile-text',
+                fallbackTitle: tile.name || token.name,
+                whisper: settings.postedTo === 'user' ? userAndGMs(user.id) : undefined
+            });
+            if (!posted) notifyGM('Post to Chat has no text.');
+        }
     });
 }

@@ -28,6 +28,8 @@ const ROLL_OP = `${MODULE.ID}.useTileRoll`;
 
 /** How long the GM's client waits on an open roll window. */
 const ROLL_TIMEOUT_MS = 300000;
+/** The opacity from which a pixel of tile art counts as there, when transparent areas are ignored. */
+const SOLID_ALPHA = 0.1;
 const _rolling = new Set();
 const _busy = new Set();
 
@@ -187,10 +189,10 @@ function usableTiles() {
     return _list.entries;
 }
 
-/** The topmost usable tile under a point, or null. Transparent parts of its art do not count. */
+/** The topmost usable tile under a point, or null. A threshold of 0 counts the tile's whole rectangle. */
 function tileAt(point) {
     return usableTiles()
-        .filter(({ tile }) => canSee(tile) && tile.object.mesh.containsCanvasPoint(point))
+        .filter(({ tile, data }) => canSee(tile) && tile.object.mesh.containsCanvasPoint(point, data.solidOnly ? SOLID_ALPHA : 0))
         .sort((a, b) => (b.tile.elevation - a.tile.elevation) || (b.tile.sort - a.tile.sort))[0] ?? null;
 }
 

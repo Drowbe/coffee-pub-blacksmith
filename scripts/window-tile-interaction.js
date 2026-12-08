@@ -11,7 +11,7 @@ import { TileInteractionsAPI, TileInteractionsRegistry, TILE_INTERACTION_DEFAULT
 import { rollChoices, rollField } from './utility-roll-choices.js';
 
 const L = (key) => `${MODULE.ID}.${key}`;
-const TRIGGER_KEYS = ['reach', 'cue', 'once'];
+const TRIGGER_KEYS = ['reach', 'cue', 'solidOnly', 'once'];
 const ROLL_KEYS = ['roll', 'dice', 'dc'];
 
 /** The interaction's own settings, as a model, so they draw and clean like any behaviour's. */
@@ -29,6 +29,10 @@ function interactionModel(source) {
                     required: true, blank: false, initial: TILE_INTERACTION_DEFAULTS.cue,
                     choices: { hover: 'On hover', always: 'Always (shimmer)', none: 'None (a secret)' },
                     label: L('tileInteraction-Cue-Label'), hint: L('tileInteraction-Cue-Hint')
+                }),
+                solidOnly: new fields.BooleanField({
+                    initial: TILE_INTERACTION_DEFAULTS.solidOnly,
+                    label: L('tileInteraction-SolidOnly-Label'), hint: L('tileInteraction-SolidOnly-Hint')
                 }),
                 once: new fields.BooleanField({
                     initial: TILE_INTERACTION_DEFAULTS.once,

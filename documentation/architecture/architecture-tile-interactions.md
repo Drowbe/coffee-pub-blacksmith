@@ -17,6 +17,7 @@ A region does not follow a tile (a region attaches to a token only), so moving o
 | `scripts/manager-tile-behaviors.js` | Blacksmith's behaviours, registered through the public API |
 | `scripts/window-tile-interaction.js` | The editor |
 | `scripts/utility-roll-choices.js` | The roll dropdown, shared with the Request a Roll region behaviour |
+| `scripts/utility-behavior-text.js` | Show Toast and Post to Chat, shared with the region behaviours |
 
 ## The record
 
@@ -33,7 +34,7 @@ The request returns before the roll, so it does not time out while the player de
 
 ## Platform facts it rests on
 
-- Players get no pointer events on tiles, so `dblclick`, `pointermove` and `pointerdown` are read from the window and filtered to `canvas.app.view`. Hit-testing uses `mesh.containsCanvasPoint`, which ignores transparent art.
+- Players get no pointer events on tiles, so `dblclick`, `pointermove` and `pointerdown` are read from the window and filtered to `canvas.app.view`. Hit-testing uses `mesh.containsCanvasPoint` with its own alpha threshold (0 for the whole rectangle), not the tile's `texture.alphaThreshold`, which Foundry sets to 0.75 for occlusion.
 - Foundry's `setCursor` writes the canvas cursor only when its mode changes, so the hand pointer is re-applied on each move, one frame later, and the canvas's own style is put back on leaving.
 - Foundry 14 places a tile by its texture anchor, 13 by its top-left corner (`tileBox`).
 - With core's Left-Click to Release Objects on, the first click of a double-click drops the token selection, so it is recorded on `pointerdown`.
@@ -41,4 +42,4 @@ The request returns before the roll, so it does not time out while the player de
 
 ## Limits
 
-Reach ignores tile rotation and elevation. The cue draws above a token standing on the tile.
+Reach ignores tile rotation and elevation, and is measured from the tile's rectangle whether or not transparent areas are ignored. The cue draws above a token standing on the tile.
