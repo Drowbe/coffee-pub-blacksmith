@@ -33,7 +33,7 @@ A region does not follow a tile (a region attaches to a token only), so moving o
 
 Nothing is announced on its own: what the player is told is a behaviour. The built-in toasts are for refusals and setup problems.
 
-The request returns before the roll, so it does not time out while the player decides.
+The request returns before the roll, so it does not time out while the player decides. The GM's client keeps no record of a roll in progress: the player's client knows whether its window is open, and a reload forgets both together. An abandoned ask times out unheard.
 
 ## Platform facts it rests on
 

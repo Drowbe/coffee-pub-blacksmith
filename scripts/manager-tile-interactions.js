@@ -34,7 +34,9 @@ const ROLL_OP = `${MODULE.ID}.useTileRoll`;
 const ROLL_TIMEOUT_MS = 300000;
 /** The opacity from which a pixel of tile art counts as there, when transparent areas are ignored. */
 const SOLID_ALPHA = 0.1;
+/** Roll windows open on this client. Kept here, where the window is, so a reload forgets them with it. */
 const _rolling = new Set();
+const rollKey = (tileUuid, tokenUuid) => `${tileUuid}|${tokenUuid}`;
 const _busy = new Set();
 
 const log = (message, error) => postConsoleAndNotification(MODULE.NAME, `Tile interactions: ${message}`, error, false, false);
@@ -166,23 +168,16 @@ async function rollThenPerform(tile, token, user, data) {
     if (!roll?.value) return tellGM('Its roll is missing (a deleted Quick Roll, or an empty dice formula).');
     if (dc === null) return tellGM('It asks for a roll but has no DC.');
 
-    const key = `${tile.uuid}|${token.id}`;
-    if (_rolling.has(key)) return toast([user.id], 'Already rolling', 'The roll window is open.', 'fa-solid fa-dice-d20');
-    _rolling.add(key);
-    try {
-        const answer = await GMRequestAPI.askUser(user.id, ROLL_OP, {
-            tokenUuid: token.uuid, type: roll.type, value: roll.value, dc, title: roll.quick?.rollTitle || null
-        }, { timeout: ROLL_TIMEOUT_MS });
-        if (!answer?.ok) {
-            if (answer?.code !== GMRequestAPI.CODES.TIMEOUT) tellGM(`Could not get a roll for ${token.name} (${answer?.code ?? 'no answer'}).`);
-            return;
-        }
-        // Closed without rolling: nothing is decided.
-        if (!Number.isFinite(answer.total)) return;
-        await perform(tile, token, user, { total: answer.total, dc });
-    } finally {
-        _rolling.delete(key);
+    const answer = await GMRequestAPI.askUser(user.id, ROLL_OP, {
+        tileUuid: tile.uuid, tokenUuid: token.uuid, type: roll.type, value: roll.value, dc, title: roll.quick?.rollTitle || null
+    }, { timeout: ROLL_TIMEOUT_MS });
+    if (!answer?.ok) {
+        if (answer?.code !== GMRequestAPI.CODES.TIMEOUT) tellGM(`Could not get a roll for ${token.name} (${answer?.code ?? 'no answer'}).`);
+        return;
     }
+    // Closed without rolling: nothing is decided.
+    if (!Number.isFinite(answer.total)) return;
+    await perform(tile, token, user, { total: answer.total, dc });
 }
 
 /** The op. Everything in the payload came from a client, so all of it is checked again. */
@@ -203,11 +198,19 @@ async function handleUse({ tileUuid, tokenUuid } = {}, user) {
 // ===== THE PLAYER'S SIDE =====
 
 /** The user op: open the roll window here and hand back the total, or null if it was closed. */
-async function handleRoll({ tokenUuid, type, value, dc, title } = {}) {
+async function handleRoll({ tileUuid, tokenUuid, type, value, dc, title } = {}) {
     const token = await fromUuid(tokenUuid);
     if (!token?.actor) return { ok: false };
-    const result = await game.modules.get(MODULE.ID).api.rolls.promptRoll({ actor: token.actor, tokenId: token.id, type, value, dc, title });
-    return { ok: true, total: result?.roll?.total ?? null };
+    // Asked twice before the first window opened: the second decides nothing.
+    const key = rollKey(tileUuid, tokenUuid);
+    if (_rolling.has(key)) return { ok: true, total: null };
+    _rolling.add(key);
+    try {
+        const result = await game.modules.get(MODULE.ID).api.rolls.promptRoll({ actor: token.actor, tokenId: token.id, type, value, dc, title });
+        return { ok: true, total: result?.roll?.total ?? null };
+    } finally {
+        _rolling.delete(key);
+    }
 }
 
 /** Whether this user can currently see a tile on the viewed scene. */
@@ -305,6 +308,10 @@ async function onDoubleClick(event) {
     const { token, title, problem } = reachingToken(found.tile, found.data);
     if (!token) {
         ToastManager.show({ title: title ?? 'Out of reach', subtitle: problem, icon: 'fa-solid fa-hand-pointer', duration: 5 });
+        return;
+    }
+    if (_rolling.has(rollKey(found.tile.uuid, token.uuid))) {
+        ToastManager.show({ title: 'Already rolling', subtitle: 'The roll window is open.', icon: 'fa-solid fa-dice-d20', duration: 5 });
         return;
     }
     const answer = await GMRequestAPI.request(USE_OP, { tileUuid: found.tile.uuid, tokenUuid: token.uuid });
@@ -416,6 +423,7 @@ function onPointerUp(event) {
 
     const run = (work) => () => work().catch((error) => log('menu action failed', error));
     const { disabled } = TileInteractionsAPI.get(tile);
+    const { hidden } = tile;
     UIContextMenu.show({
         id: 'blacksmith-tile-interaction-menu',
         x: event.clientX,
@@ -423,6 +431,7 @@ function onPointerUp(event) {
         zones: [
             { name: 'Reset', icon: 'fa-solid fa-rotate-left', callback: run(() => resetTileInteraction(tile)) },
             { name: disabled ? 'Enable' : 'Disable', icon: disabled ? 'fa-solid fa-circle-check' : 'fa-solid fa-ban', callback: run(() => setTileDisabled(tile, !disabled)) },
+            { name: hidden ? 'Show tile' : 'Hide tile', icon: hidden ? 'fa-solid fa-eye' : 'fa-solid fa-eye-slash', callback: run(() => tile.update({ hidden: !hidden })) },
             { name: 'Edit interactions', icon: 'fa-solid fa-hand-pointer', callback: () => openTileInteractionWindow(tile) },
             { separator: true },
             { name: 'Reset all on this scene', icon: 'fa-solid fa-arrows-rotate', callback: run(() => resetSceneInteractions(tile.parent)) },
