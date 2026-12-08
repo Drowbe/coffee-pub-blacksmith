@@ -32,7 +32,7 @@ async function gatherItems({ token, actor, settings, notifyGM }) {
         if (!settings.items.size) notifyGM('Gather Items has no items to give.');
         return false;
     }
-    return { summary: `gathered ${gained.join(', ')}`, values: { items: gained.join(', ') } };
+    return { values: { items: gained.join(', ') } };
 }
 
 /** The tile a visibility behaviour acts on: the one it names, or the one it is on. */
@@ -138,7 +138,6 @@ export function registerTileBehaviors() {
                 : [user.id];
             const filled = { ...settings.toObject(), title: fill(settings.title), subtitle: fill(settings.subtitle) };
             await sendToastToUsers(toastConfig(filled, tile.name || token.name), recipients);
-            return { announced: true };
         }
     });
 
@@ -163,7 +162,6 @@ export function registerTileBehaviors() {
                 whisper: settings.postedTo === 'user' ? userAndGMs(user.id) : undefined
             });
             if (!posted) notifyGM('Post to Chat has no text.');
-            return { announced: posted };
         }
     });
 }

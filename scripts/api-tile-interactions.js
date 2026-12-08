@@ -74,7 +74,7 @@ export const TileInteractionsAPI = {
      * @param {string} spec.label - Its name in the editor. A localization key is localized
      * @param {string} [spec.icon='fa-solid fa-hand-pointer']
      * @param {(fields: object) => Record<string, object>} spec.fields - Returns the schema; receives `foundry.data.fields`
-     * @param {(context: object) => Promise<false|{summary?: string, announced?: boolean, values?: object}|void>} spec.run - Does the thing, on the active
+     * @param {(context: object) => Promise<false|{values?: object}|void>} spec.run - Does the thing, on the active
      *   GM's client. Return false to stop the behaviours after it, and leave the tile unused if nothing ran before
      * @param {(context: object) => Promise<boolean|void>} [spec.reset] - Puts back what `run` changed
      * @returns {string} The type

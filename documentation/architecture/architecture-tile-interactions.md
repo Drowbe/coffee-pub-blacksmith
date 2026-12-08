@@ -30,7 +30,8 @@ A region does not follow a tile (a region attaches to a token only), so moving o
 2. The GM's client re-checks the tile, who may use it, the ownership and the reach.
 3. With a roll, it asks that user (`askUser`), whose client opens `rolls.promptRoll` and returns the total. The GM compares it with the DC.
 4. It runs the behaviours due for that outcome, in order, and writes `used` and the states. A failure uses the tile up only with `failUses`; a success does when something ran, or when a passed roll had nothing to run.
-5. The automatic toast goes to the player too, unless a behaviour returned `announced`.
+
+Nothing is announced on its own: what the player is told is a behaviour. The built-in toasts are for refusals and setup problems.
 
 The request returns before the roll, so it does not time out while the player decides.
 

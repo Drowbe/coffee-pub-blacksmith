@@ -69,9 +69,9 @@ What `run` may return:
 
 | Property | Meaning |
 |---|---|
-| `summary` | Such as `'opened the shop'`, shown after the character's name in an automatic toast |
-| `announced` | True if you told the player yourself. The automatic toast then goes to the GMs only |
 | `values` | Wildcards for the behaviours after yours, as `{ name: 'text' }`. A name already set is added to. `character`, `player`, `tile`, `roll` and `dc` cannot be changed |
+
+Blacksmith says nothing of its own about a use. A GM who wants the player told adds Show Toast or Post to Chat.
 
 `reset` receives `tile`, `settings` and `state`. The state is cleared afterwards.
 
