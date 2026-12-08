@@ -23,7 +23,7 @@ A region does not follow a tile (a region attaches to a token only), so moving o
 
 ## The record
 
-`flags.coffee-pub-blacksmith.interaction` on the TileDocument: the trigger and roll settings, `used`, and `behaviors`, an array of `{ id, type, when, settings, state }`. The array is replaced whole on every write. `preCreateTile` clears `used` and every `state`, so a copy starts unused.
+`flags.coffee-pub-blacksmith.interaction` on the TileDocument: the trigger and roll settings, `used`, and `behaviors`, an array of `{ id, type, when, settings, state }`. The array is replaced whole on every write. `preCreateTile` clears `used` and every `state`, so a copy starts unused. "This tile" is therefore never stored as a UUID: Show or Hide Tile has a `self` setting, and its `tidy` turns the tile's own UUID into it on save.
 
 ## A use
 

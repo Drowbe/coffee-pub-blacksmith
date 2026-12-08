@@ -44,6 +44,7 @@ Nothing is declared in `module.json`, and a behaviour may be registered at any t
 | `fields` | `(fields) => schema` | Receives `foundry.data.fields`. Required |
 | `run` | `async (context)` | Does the thing. Required |
 | `reset` | `async (context)` | Puts back what `run` changed. Return true if it changed anything |
+| `tidy` | `(settings, tile) => settings` | Called as settings are saved on a tile; return what to store. Use it to replace a reference to that tile's own UUID, which a copy of the tile would carry |
 
 Returns the type. Throws a `TypeError` on a bad spec and an `Error` for a type already registered.
 
@@ -107,6 +108,6 @@ await api.tileInteractions.set(tile, {
 |---|---|---|
 | `coffee-pub-blacksmith.gatherItems` | `items`, `quantity` | Puts the items into the character's inventory. Stops the chain if none could be given |
 | `coffee-pub-blacksmith.playSound` | `sound`, `volume` | Plays the sound for the table |
-| `coffee-pub-blacksmith.tileVisibility` | `tile`, `action` | Shows, hides or flips this tile or another. A reset restores it |
+| `coffee-pub-blacksmith.tileVisibility` | `self`, `tiles`, `action` | Shows, hides or flips this tile, any number of others, or both. A reset restores them |
 | `coffee-pub-blacksmith.showToast` | `title`, `subtitle`, `icon`, `size`, `animation`, `duration`, `shownTo` | Shows a toast to the player who used the tile, or to everyone |
 | `coffee-pub-blacksmith.postToChat` | `title`, `text`, `icon`, `postedTo` | Posts the text as a chat card, to everyone or whispered |

@@ -520,6 +520,12 @@ function injectHudButtons(app, html) {
 function startUnused(tile) {
     const data = TileInteractionsAPI.get(tile);
     if (!data) return;
+    // One copied after it hid or showed itself starts as it was before that.
+    const before = data.behaviors
+        .flatMap((behavior) => behavior.type === `${MODULE.ID}.tileVisibility` ? behavior.state.before ?? [] : [])
+        .find((entry) => entry.uuid === null);
+    if (before) tile.updateSource({ hidden: before.hidden });
+
     data.used = false;
     for (const behavior of data.behaviors) behavior.state = {};
     tile.updateSource({ [`flags.${MODULE.ID}.interaction`]: data });

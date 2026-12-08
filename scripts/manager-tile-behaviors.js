@@ -24,26 +24,42 @@ async function gatherItems({ token, settings, notifyGM }) {
     return { values: { items: given.join(', ') } };
 }
 
-/** The tile a visibility behaviour acts on: the one it names, or the one it is on. */
-const targetTile = async (tile, settings) => settings.tile ? fromUuid(settings.tile) : tile;
+// "This tile" is a setting of its own and is recorded as a null UUID, so a copy of the tile means the copy.
+const targetTile = async (tile, uuid) => uuid ? fromUuid(uuid) : tile;
 
 async function setVisibility({ tile, settings, state, notifyGM }) {
-    const target = await targetTile(tile, settings);
-    if (!target) {
-        notifyGM('Show or Hide Tile: its tile is no longer on the scene.');
-        return;
+    const chosen = [...(settings.self ? [null] : []), ...settings.tiles];
+    if (!chosen.length) notifyGM('Show or Hide Tile has no tile to act on.');
+    // What each was before the first use, so a reset can put it back.
+    state.before ??= [];
+    for (const uuid of chosen) {
+        const target = await targetTile(tile, uuid);
+        if (!target) {
+            notifyGM('Show or Hide Tile: one of its tiles is no longer on the scene.');
+            continue;
+        }
+        if (!state.before.some((entry) => entry.uuid === uuid)) state.before.push({ uuid, hidden: target.hidden });
+        const hidden = settings.action === 'show' ? false : settings.action === 'hide' ? true : !target.hidden;
+        if (target.hidden !== hidden) await target.update({ hidden });
     }
-    // What it was before the first use, so a reset can put it back.
-    state.hidden ??= target.hidden;
-    const hidden = settings.action === 'show' ? false : settings.action === 'hide' ? true : !target.hidden;
-    if (target.hidden !== hidden) await target.update({ hidden });
 }
 
-async function resetVisibility({ tile, settings, state }) {
-    if (state.hidden === undefined) return false;
-    const target = await targetTile(tile, settings);
-    if (target && target.hidden !== state.hidden) await target.update({ hidden: state.hidden });
-    return !!target;
+async function resetVisibility({ tile, state }) {
+    let restored = false;
+    for (const { uuid, hidden } of state.before ?? []) {
+        const target = await targetTile(tile, uuid);
+        if (!target) continue;
+        if (target.hidden !== hidden) await target.update({ hidden });
+        restored = true;
+    }
+    return restored;
+}
+
+/** The tile's own UUID among the others is "This tile": kept as one, a copy would go on acting on the original. */
+function tidyVisibility(settings, tile) {
+    const others = [...(settings.tiles ?? [])];
+    if (!others.includes(tile.uuid)) return settings;
+    return { ...settings, self: true, tiles: others.filter((uuid) => uuid !== tile.uuid) };
 }
 
 /** Register Blacksmith's tile behaviours. Called once `module.api` exists. */
@@ -86,9 +102,12 @@ export function registerTileBehaviors() {
         label: 'Show or Hide Tile',
         icon: 'fa-solid fa-eye',
         fields: (fields) => ({
-            tile: new fields.DocumentUUIDField({
-                type: 'Tile', required: false, nullable: true, initial: null,
-                label: L('tileVisibility-Tile-Label'), hint: L('tileVisibility-Tile-Hint')
+            self: new fields.BooleanField({
+                initial: true,
+                label: L('tileVisibility-Self-Label'), hint: L('tileVisibility-Self-Hint')
+            }),
+            tiles: new fields.SetField(new fields.DocumentUUIDField({ type: 'Tile' }), {
+                label: L('tileVisibility-Tiles-Label'), hint: L('tileVisibility-Tiles-Hint')
             }),
             action: new fields.StringField({
                 required: true, blank: false, initial: 'hide',
@@ -97,7 +116,8 @@ export function registerTileBehaviors() {
             })
         }),
         run: setVisibility,
-        reset: resetVisibility
+        reset: resetVisibility,
+        tidy: tidyVisibility
     });
 
     interactions.registerBehavior({

@@ -18,7 +18,7 @@ import { postConsoleAndNotification } from './api-core.js';
 const FLAG = 'interaction';
 const NAME = /^[a-z][a-zA-Z0-9]*$/;
 
-/** type -> { moduleId, label, icon, fields, run, reset, Model } */
+/** type -> { moduleId, label, icon, fields, run, reset, tidy, Model } */
 const _types = new Map();
 
 /** A record's values where it states none. `reach: null` means from anywhere on the scene. */
@@ -38,6 +38,15 @@ function normalize(data) {
             state: behavior.state ?? {}
         }))
     };
+}
+
+/** Let each behaviour adjust its settings to the tile they are about to be saved on. */
+function tidied(tile, record) {
+    record.behaviors = record.behaviors.map((behavior) => {
+        const tidy = _types.get(behavior.type)?.tidy;
+        return tidy ? { ...behavior, settings: tidy(behavior.settings, tile) } : behavior;
+    });
+    return record;
 }
 
 export const TileInteractionsRegistry = {
@@ -77,20 +86,23 @@ export const TileInteractionsAPI = {
      * @param {(context: object) => Promise<false|{values?: object}|void>} spec.run - Does the thing, on the active
      *   GM's client. Return false to stop the behaviours after it, and leave the tile unused if nothing ran before
      * @param {(context: object) => Promise<boolean|void>} [spec.reset] - Puts back what `run` changed
+     * @param {(settings: object, tile: TileDocument) => object} [spec.tidy] - The plain settings as they are about
+     *   to be saved on that tile; return what to store
      * @returns {string} The type
      */
     registerBehavior(spec) {
-        const { moduleId, name, label, fields, run, reset, icon } = spec ?? {};
+        const { moduleId, name, label, fields, run, reset, tidy, icon } = spec ?? {};
         if (!moduleId || !game.modules.get(moduleId)) throw new TypeError('tileInteractions: moduleId must be an installed module id');
         if (typeof name !== 'string' || !NAME.test(name)) throw new TypeError('tileInteractions: name must be lower camel case, like openShop');
         if (!label || typeof label !== 'string') throw new TypeError('tileInteractions: a label (string) is required');
         if (typeof fields !== 'function') throw new TypeError('tileInteractions: fields must be a function returning the schema');
         if (typeof run !== 'function') throw new TypeError('tileInteractions: run must be a function');
         if (reset != null && typeof reset !== 'function') throw new TypeError('tileInteractions: reset must be a function');
+        if (tidy != null && typeof tidy !== 'function') throw new TypeError('tileInteractions: tidy must be a function');
 
         const type = `${moduleId}.${name}`;
         if (_types.has(type)) throw new Error(`tileInteractions: ${type} is already registered`);
-        _types.set(type, { moduleId, label, icon: icon || 'fa-solid fa-hand-pointer', fields, run, reset: reset ?? null, Model: null });
+        _types.set(type, { moduleId, label, icon: icon || 'fa-solid fa-hand-pointer', fields, run, reset: reset ?? null, tidy: tidy ?? null, Model: null });
         return type;
     },
 
@@ -115,7 +127,7 @@ export const TileInteractionsAPI = {
     async set(tile, data) {
         if (!game.user?.isGM) throw new Error('tileInteractions: only a GM can change a tile');
         if (!data?.behaviors?.length) return tile.unsetFlag(MODULE.ID, FLAG);
-        return tile.setFlag(MODULE.ID, FLAG, normalize(data));
+        return tile.setFlag(MODULE.ID, FLAG, tidied(tile, normalize(data)));
     },
 
     /**
