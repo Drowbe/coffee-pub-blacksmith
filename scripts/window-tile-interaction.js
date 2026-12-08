@@ -5,6 +5,7 @@
 // module registers gets a form without this window knowing anything about it.
 
 import { MODULE } from './const.js';
+import { postConsoleAndNotification } from './api-core.js';
 import { BlacksmithWindowBaseV2 } from './window-base.js';
 import { ToastManager } from './api-toast.js';
 import { TileInteractionsAPI, TileInteractionsRegistry, TILE_INTERACTION_DEFAULTS } from './api-tile-interactions.js';
@@ -85,6 +86,24 @@ const say = (subtitle) => ToastManager.show({ title: 'Tile interactions', subtit
 export async function resetTileInteraction(tile) {
     const { reenabled, restored } = await TileInteractionsAPI.reset(tile);
     say(reenabled || restored ? 'Reset. It can be used again.' : 'Nothing to reset.');
+}
+
+/** Reset every tile on a scene that has an interaction. One that fails does not stop the rest. */
+export async function resetSceneInteractions(scene) {
+    let count = 0;
+    let failed = 0;
+    for (const tile of scene.tiles) {
+        if (!TileInteractionsAPI.get(tile)) continue;
+        try {
+            const { reenabled, restored } = await TileInteractionsAPI.reset(tile);
+            if (reenabled || restored) count += 1;
+        } catch (error) {
+            failed += 1;
+            postConsoleAndNotification(MODULE.NAME, `Tile interactions: could not reset tile ${tile.id}`, error, false, false);
+        }
+    }
+    const done = count ? `Reset ${count} ${count === 1 ? 'tile' : 'tiles'} on this scene.` : 'Nothing to reset.';
+    say(failed ? `${done} ${failed} could not be reset; see the console.` : done);
 }
 
 export class TileInteractionWindow extends BlacksmithWindowBaseV2 {

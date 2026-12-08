@@ -2,7 +2,8 @@
 // ===== MANAGER-TILE-INTERACTIONS.JS ===============================
 // ==================================================================
 //
-// Using a tile: the double-click, the cue that says it can be used, the roll, and running its behaviours.
+// Using a tile: the double-click, the cue that says it can be used, the roll, running its behaviours, and the
+// GM's controls.
 // The record and the registry are api-tile-interactions.js.
 //
 //   - Foundry gives a player no gesture on a tile (tiles are interactive on the GM's Tiles layer only), so the
@@ -21,7 +22,8 @@ import { GMRequestAPI } from './api-gm-request.js';
 import { sendToastToUsers, ToastManager } from './api-toast.js';
 import { HookManager } from './manager-hooks.js';
 import { TileInteractionsAPI, TileInteractionsRegistry } from './api-tile-interactions.js';
-import { openTileInteractionWindow, resetTileInteraction } from './window-tile-interaction.js';
+import { openTileInteractionWindow, resetTileInteraction, resetSceneInteractions } from './window-tile-interaction.js';
+import { UIContextMenu } from './ui-context-menu.js';
 import { resolveRoll } from './utility-roll-choices.js';
 import { TileCue } from './utility-tile-cues.js';
 
@@ -247,11 +249,13 @@ function usableTiles() {
     return _list.entries;
 }
 
+const topmost = (a, b) => (b.elevation - a.elevation) || (b.sort - a.sort);
+
 /** The topmost usable tile under a point, or null. A threshold of 0 counts the tile's whole rectangle. */
 function tileAt(point) {
     return usableTiles()
         .filter(({ tile, data }) => canSee(tile) && tile.object.mesh.containsCanvasPoint(point, data.solidOnly ? SOLID_ALPHA : 0))
-        .sort((a, b) => (b.tile.elevation - a.tile.elevation) || (b.tile.sort - a.tile.sort))[0] ?? null;
+        .sort((a, b) => topmost(a.tile, b.tile))[0] ?? null;
 }
 
 /** The tile this pointer event is using. A token under the pointer keeps its own gestures. */
@@ -265,8 +269,13 @@ function tileUnder(event) {
 // drops the selection before `dblclick` fires. So the selection is noted as the button goes down.
 let _selection = { tokens: [], at: 0 };
 
+// Where the right button went down, to tell a right-click from a right-drag, which pans the map.
+let _rightDown = null;
+
 function onPointerDown(event) {
-    if (event.button !== 0 || !canvas?.ready || event.target !== canvas.app.view) return;
+    if (!canvas?.ready || event.target !== canvas.app.view) return;
+    if (event.button === 2) _rightDown = { x: event.clientX, y: event.clientY };
+    if (event.button !== 0) return;
     const tokens = canvas.tokens.controlled.map((token) => token.document);
     if (tokens.length) _selection = { tokens, at: Date.now() };
 }
@@ -398,6 +407,42 @@ function startCues() {
 
 // ===== THE GM'S CONTROLS =====
 
+/** The topmost tile with an interaction under a point: used, hidden and disabled ones too. */
+function configuredTileAt(point) {
+    return canvas.scene.tiles.contents
+        .filter((tile) => {
+            const data = TileInteractionsAPI.get(tile);
+            const mesh = tile.object?.mesh;
+            return data && mesh?.visible && mesh.containsCanvasPoint(point, data.solidOnly ? SOLID_ALPHA : 0);
+        })
+        .sort(topmost)[0] ?? null;
+}
+
+/** Right-click a tile on the Token layer, where Foundry offers no tile HUD. A token keeps its own right-click. */
+function onPointerUp(event) {
+    if (event.button !== 2) return;
+    const down = _rightDown;
+    _rightDown = null;
+    if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 5) return;
+    if (!game.user?.isGM || !canvas?.ready || event.target !== canvas.app.view) return;
+    if (canvas.activeLayer !== canvas.tokens || canvas.tokens.hover) return;
+    const tile = configuredTileAt(canvas.canvasCoordinatesFromClient({ x: event.clientX, y: event.clientY }));
+    if (!tile) return;
+
+    const run = (work) => () => work().catch((error) => log('reset failed', error));
+    UIContextMenu.show({
+        id: 'blacksmith-tile-interaction-menu',
+        x: event.clientX,
+        y: event.clientY,
+        zones: [
+            { name: 'Reset', icon: 'fa-solid fa-rotate-left', callback: run(() => resetTileInteraction(tile)) },
+            { name: 'Edit interactions', icon: 'fa-solid fa-hand-pointer', callback: () => openTileInteractionWindow(tile) },
+            { separator: true },
+            { name: 'Reset all on this scene', icon: 'fa-solid fa-arrows-rotate', callback: run(() => resetSceneInteractions(tile.parent)) }
+        ]
+    });
+}
+
 const rootOf = (html) => html instanceof HTMLElement ? html : html?.[0];
 
 /** A button on the tile's config window, beside Update. */
@@ -475,6 +520,7 @@ export class TileInteractionManager {
 
         // Capture, so this runs before the canvas acts on the same press.
         window.addEventListener('pointerdown', onPointerDown, true);
+        window.addEventListener('pointerup', onPointerUp, true);
         window.addEventListener('pointermove', onPointerMove);
         window.addEventListener('dblclick', (event) => {
             onDoubleClick(event).catch((error) => log('double-click failed', error));

@@ -38,6 +38,7 @@ The request returns before the roll, so it does not time out while the player de
 
 - Players get no pointer events on tiles, so `dblclick`, `pointermove` and `pointerdown` are read from the window and filtered to `canvas.app.view`. Hit-testing uses `mesh.containsCanvasPoint` with its own alpha threshold (0 for the whole rectangle), not the tile's `texture.alphaThreshold`, which Foundry sets to 0.75 for occlusion.
 - Foundry's `setCursor` writes the canvas cursor only when its mode changes, so the hand pointer is re-applied on each move, one frame later, and the canvas's own style is put back on leaving.
+- The tile HUD exists on the Tiles layer only, so on the Token layer the GM's right-click opens a `UIContextMenu`. It is taken on release, and only without a drag, because right-drag pans.
 - Foundry 14 places a tile by its texture anchor, 13 by its top-left corner (`tileBox`).
 - With core's Left-Click to Release Objects on, the first click of a double-click drops the token selection, so it is recorded on `pointerdown`.
 - The cue is an additive mesh in `canvas.interface`, which fog does not mask. Its shader reads the art's alpha for the shape, with 16px of padding for the outline glow. It is drawn only where `canvas.visibility.testVisibility` passes, which returns false for a player on a scene without token vision, so that case is tested first.
