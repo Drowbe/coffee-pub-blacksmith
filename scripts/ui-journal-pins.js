@@ -421,7 +421,7 @@ export class JournalPagePins {
         const accessMode = bar?.getAttribute?.('data-access-mode') || 'gm';
         const visibilityMode = bar?.getAttribute?.('data-visibility-mode') || 'visible';
         const placementIcon = bar?.getAttribute?.('data-placement-icon') || null;
-        const selectedTags = [...(bar?.querySelectorAll?.('.journal-page-pin-tag-option.selected') ?? [])]
+        const selectedTags = [...(bar?.querySelectorAll?.('.journal-page-pins-tag-row .blacksmith-tag.active') ?? [])]
             .map(el => el.dataset.tag).filter(Boolean);
         return {
             allowDuplicates: pinMode === 'multiple',
@@ -517,8 +517,8 @@ export class JournalPagePins {
         const iconBtn = bar.querySelector(`.journal-page-pin-icon-option[data-placement-icon="${prefs.placementIcon}"]`);
         if (iconBtn) iconBtn.classList.add('selected');
 
-        bar.querySelectorAll('.journal-page-pin-tag-option').forEach(el => {
-            el.classList.toggle('selected', prefs.selectedTags.includes(el.dataset.tag));
+        bar.querySelectorAll('.journal-page-pins-tag-row .blacksmith-tag').forEach(el => {
+            el.classList.toggle('active', prefs.selectedTags.includes(el.dataset.tag));
         });
     }
 
@@ -878,11 +878,11 @@ export class JournalPagePins {
                     const barEl = event.currentTarget;
 
                     // Tag chip toggle
-                    const tagOption = event.target.closest?.('.journal-page-pin-tag-option');
+                    const tagOption = event.target.closest?.('.journal-page-pins-tag-row .blacksmith-tag');
                     if (tagOption) {
                         event.preventDefault();
                         event.stopPropagation();
-                        tagOption.classList.toggle('selected');
+                        tagOption.classList.toggle('active');
                         const prefs = this._readPlacementOptsFromBar(barEl);
                         void this._saveToolbarPrefs({
                             placementIcon: prefs.placementIcon,
@@ -1194,7 +1194,7 @@ export class JournalPagePins {
         const tags = choices.filter(c => c.tier === 'taxonomy').map(c => c.key);
         const displayTags = tags.length ? tags : ['narrative'];
         tagRow.innerHTML = displayTags.map(tag =>
-            `<button type="button" class="journal-page-pin-tag-option" data-tag="${tag}">${tag}</button>`
+            `<button type="button" class="blacksmith-tag" data-tag="${tag}">${tag}</button>`
         ).join('');
     }
 
@@ -1247,10 +1247,10 @@ export class JournalPagePins {
         }
 
         this._applyToolbarPrefsToBar(bar, prefs);
-        const tagChips = bar.querySelectorAll('.journal-page-pin-tag-option');
-        if (tagChips.length && ![...tagChips].some(el => el.classList.contains('selected'))) {
-            const chip = bar.querySelector(`.journal-page-pin-tag-option[data-tag="${DEFAULT_TAG}"]`);
-            if (chip) chip.classList.add('selected');
+        const tagChips = bar.querySelectorAll('.journal-page-pins-tag-row .blacksmith-tag');
+        if (tagChips.length && ![...tagChips].some(el => el.classList.contains('active'))) {
+            const chip = bar.querySelector(`.journal-page-pins-tag-row .blacksmith-tag[data-tag="${DEFAULT_TAG}"]`);
+            if (chip) chip.classList.add('active');
         }
     }
 

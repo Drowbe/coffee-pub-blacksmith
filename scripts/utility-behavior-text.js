@@ -2,7 +2,7 @@
 // ===== UTILITY-BEHAVIOR-TEXT.JS ===================================
 // ==================================================================
 // Show Toast and Post to Chat, which a region and a tile both offer: the fields, and what is made from them.
-// Who sees it and what an empty title falls back to are the caller's.
+// Who sees it, what an empty title falls back to and the hints that differ for that are the caller's.
 
 import { MODULE } from './const.js';
 
@@ -16,15 +16,15 @@ export const longText = (fields, options) => new (class extends fields.StringFie
     }
 })(options);
 
-/** @param {string} titleHint - Localization key: it says what an empty title becomes */
-export const toastFields = (fields, titleHint) => ({
+/** @param {{ title: string, subtitle?: string }} hints - Localization keys that differ by caller */
+export const toastFields = (fields, hints) => ({
     title: new fields.StringField({
         required: false, blank: true, initial: '',
-        label: L('regionShowToast-Title-Label'), hint: titleHint
+        label: L('regionShowToast-Title-Label'), hint: hints.title
     }),
     subtitle: new fields.StringField({
         required: false, blank: true, initial: '',
-        label: L('regionShowToast-Subtitle-Label'), hint: L('regionShowToast-Subtitle-Hint')
+        label: L('regionShowToast-Subtitle-Label'), hint: hints.subtitle ?? L('regionShowToast-Subtitle-Hint')
     }),
     icon: new fields.StringField({
         required: false, blank: true, initial: 'fa-solid fa-bullhorn',
@@ -56,15 +56,15 @@ export const toastConfig = (settings, fallbackTitle) => ({
     animation: settings.animation === 'none' ? undefined : settings.animation
 });
 
-/** @param {string} titleHint - Localization key: it says what an empty title becomes */
-export const chatFields = (fields, titleHint) => ({
+/** @param {{ title: string, text?: string }} hints - Localization keys that differ by caller */
+export const chatFields = (fields, hints) => ({
     title: new fields.StringField({
         required: false, blank: true, initial: '',
-        label: L('regionPostToChat-Title-Label'), hint: titleHint
+        label: L('regionPostToChat-Title-Label'), hint: hints.title
     }),
     text: longText(fields, {
         required: false, blank: true, initial: '',
-        label: L('regionPostToChat-Text-Label'), hint: L('regionPostToChat-Text-Hint')
+        label: L('regionPostToChat-Text-Label'), hint: hints.text ?? L('regionPostToChat-Text-Hint')
     }),
     icon: new fields.StringField({
         required: false, blank: true, initial: 'fa-solid fa-message',

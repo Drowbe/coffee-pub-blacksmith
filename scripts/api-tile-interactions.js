@@ -23,7 +23,7 @@ const _types = new Map();
 
 /** A record's values where it states none. `reach: null` means from anywhere on the scene. */
 export const TILE_INTERACTION_DEFAULTS = Object.freeze({
-    reach: 1, cue: 'hover', solidOnly: true, roll: 'none', dice: '', dc: null, once: true, used: false
+    reach: 1, cue: 'hover', solidOnly: true, roll: 'none', dice: '', dc: null, failUses: false, once: true, used: false
 });
 
 function normalize(data) {
@@ -33,6 +33,7 @@ function normalize(data) {
         behaviors: (data?.behaviors ?? []).map((behavior) => ({
             id: behavior.id || foundry.utils.randomID(),
             type: behavior.type,
+            when: behavior.when || 'success',
             settings: behavior.settings ?? {},
             state: behavior.state ?? {}
         }))
@@ -73,7 +74,7 @@ export const TileInteractionsAPI = {
      * @param {string} spec.label - Its name in the editor. A localization key is localized
      * @param {string} [spec.icon='fa-solid fa-hand-pointer']
      * @param {(fields: object) => Record<string, object>} spec.fields - Returns the schema; receives `foundry.data.fields`
-     * @param {(context: object) => Promise<false|{summary?: string}|void>} spec.run - Does the thing, on the active
+     * @param {(context: object) => Promise<false|{summary?: string, announced?: boolean, values?: object}|void>} spec.run - Does the thing, on the active
      *   GM's client. Return false to stop the behaviours after it, and leave the tile unused if nothing ran before
      * @param {(context: object) => Promise<boolean|void>} [spec.reset] - Puts back what `run` changed
      * @returns {string} The type
@@ -109,7 +110,7 @@ export const TileInteractionsAPI = {
     /**
      * Write a tile's interaction. One with no behaviours removes it. GM only.
      * @param {TileDocument} tile
-     * @param {object|null} data - `{ reach, cue, solidOnly, roll, dice, dc, once, used, behaviors: [{ type, settings }] }`
+     * @param {object|null} data - `{ reach, cue, solidOnly, roll, dice, dc, failUses, once, used, behaviors: [{ type, when, settings }] }`
      */
     async set(tile, data) {
         if (!game.user?.isGM) throw new Error('tileInteractions: only a GM can change a tile');

@@ -32,7 +32,7 @@ async function gatherItems({ token, actor, settings, notifyGM }) {
         if (!settings.items.size) notifyGM('Gather Items has no items to give.');
         return false;
     }
-    return { summary: `gathered ${gained.join(', ')}` };
+    return { summary: `gathered ${gained.join(', ')}`, values: { items: gained.join(', ') } };
 }
 
 /** The tile a visibility behaviour acts on: the one it names, or the one it is on. */
@@ -125,18 +125,20 @@ export function registerTileBehaviors() {
         label: 'Show Toast',
         icon: 'fa-solid fa-bullhorn',
         fields: (fields) => ({
-            ...toastFields(fields, L('tileShowToast-Title-Hint')),
+            ...toastFields(fields, { title: L('tileShowToast-Title-Hint'), subtitle: L('tileShowToast-Subtitle-Hint') }),
             shownTo: new fields.StringField({
                 required: true, blank: false, initial: 'user',
                 choices: { everyone: 'Everyone at the table', user: 'Only the player who used it' },
                 label: L('regionShowToast-ShownTo-Label'), hint: L('tileShowToast-ShownTo-Hint')
             })
         }),
-        run: async ({ tile, token, user, settings }) => {
+        run: async ({ tile, token, user, settings, fill }) => {
             const recipients = settings.shownTo === 'everyone'
                 ? game.users.filter((other) => other.active).map((other) => other.id)
                 : [user.id];
-            await sendToastToUsers(toastConfig(settings, tile.name || token.name), recipients);
+            const filled = { ...settings.toObject(), title: fill(settings.title), subtitle: fill(settings.subtitle) };
+            await sendToastToUsers(toastConfig(filled, tile.name || token.name), recipients);
+            return { announced: true };
         }
     });
 
@@ -146,20 +148,22 @@ export function registerTileBehaviors() {
         label: 'Post to Chat',
         icon: 'fa-solid fa-message',
         fields: (fields) => ({
-            ...chatFields(fields, L('tilePostToChat-Title-Hint')),
+            ...chatFields(fields, { title: L('tilePostToChat-Title-Hint'), text: L('tilePostToChat-Text-Hint') }),
             postedTo: new fields.StringField({
                 required: true, blank: false, initial: 'everyone',
                 choices: { everyone: 'Everyone at the table', user: 'Only the player who used it (and the GM)' },
                 label: L('regionPostToChat-PostedTo-Label'), hint: L('tilePostToChat-PostedTo-Hint')
             })
         }),
-        run: async ({ tile, token, user, settings, notifyGM }) => {
-            const posted = await postTextCard(settings, {
+        run: async ({ tile, token, user, settings, fill, notifyGM }) => {
+            const filled = { ...settings.toObject(), title: fill(settings.title), text: fill(settings.text) };
+            const posted = await postTextCard(filled, {
                 type: 'tile-text',
                 fallbackTitle: tile.name || token.name,
                 whisper: settings.postedTo === 'user' ? userAndGMs(user.id) : undefined
             });
             if (!posted) notifyGM('Post to Chat has no text.');
+            return { announced: posted };
         }
     });
 }

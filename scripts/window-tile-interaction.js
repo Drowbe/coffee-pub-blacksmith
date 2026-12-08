@@ -12,7 +12,7 @@ import { rollChoices, rollField } from './utility-roll-choices.js';
 
 const L = (key) => `${MODULE.ID}.${key}`;
 const TRIGGER_KEYS = ['reach', 'cue', 'solidOnly', 'once'];
-const ROLL_KEYS = ['roll', 'dice', 'dc'];
+const ROLL_KEYS = ['roll', 'dice', 'dc', 'failUses'];
 
 /** The interaction's own settings, as a model, so they draw and clean like any behaviour's. */
 let _Model = null;
@@ -50,6 +50,10 @@ function interactionModel(source) {
                 dc: new fields.NumberField({
                     required: false, nullable: true, integer: true, min: 1, initial: null,
                     label: L('tileInteraction-DC-Label'), hint: L('tileInteraction-DC-Hint')
+                }),
+                failUses: new fields.BooleanField({
+                    initial: TILE_INTERACTION_DEFAULTS.failUses,
+                    label: L('tileInteraction-FailUses-Label'), hint: L('tileInteraction-FailUses-Hint')
                 })
             };
         }
@@ -57,6 +61,13 @@ function interactionModel(source) {
     const picked = Object.fromEntries([...TRIGGER_KEYS, ...ROLL_KEYS].filter((key) => key in source).map((key) => [key, source[key]]));
     return new _Model(picked, { strict: false });
 }
+
+/** Which outcome runs a behaviour. It is the interaction's, not the behaviour's own settings. */
+const whenField = () => new foundry.data.fields.StringField({
+    required: true, blank: false, initial: 'success',
+    choices: { success: 'On success', failure: 'On failure', always: 'Always' },
+    label: L('tileInteraction-When-Label'), hint: L('tileInteraction-When-Hint')
+});
 
 const say = (subtitle) => ToastManager.show({ title: 'Tile interactions', subtitle, icon: 'fa-solid fa-hand-pointer', duration: 5 });
 
@@ -150,7 +161,9 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
         for (const behavior of this.draft.behaviors) {
             const model = TileInteractionsRegistry.settings(behavior.type, behavior.settings);
             if (!model) continue;
-            fill(root.querySelector(`[data-slot="behavior"][data-id="${behavior.id}"]`), model, Object.keys(model.schema.fields), `behaviors.${behavior.id}.`);
+            const slot = root.querySelector(`[data-slot="behavior"][data-id="${behavior.id}"]`);
+            slot?.append(whenField().toFormGroup({ localize: true }, { name: `when.${behavior.id}`, value: behavior.when }));
+            fill(slot, model, Object.keys(model.schema.fields), `behaviors.${behavior.id}.`);
         }
     }
 
@@ -162,6 +175,7 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
         const data = foundry.utils.expandObject(new Extended(form).object);
         Object.assign(this.draft, interactionModel(data.main ?? {}).toObject());
         for (const behavior of this.draft.behaviors) {
+            behavior.when = data.when?.[behavior.id] ?? behavior.when;
             const typed = data.behaviors?.[behavior.id];
             const model = typed ? TileInteractionsRegistry.settings(behavior.type, typed) : null;
             if (model) behavior.settings = model.toObject();
@@ -172,7 +186,7 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
         const type = this.element?.querySelector('[name="addType"]')?.value;
         if (!type) return;
         this._collect();
-        this.draft.behaviors.push({ id: foundry.utils.randomID(), type, settings: {}, state: {} });
+        this.draft.behaviors.push({ id: foundry.utils.randomID(), type, when: 'success', settings: {}, state: {} });
         return this.render();
     }
 

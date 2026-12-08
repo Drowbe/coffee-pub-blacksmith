@@ -469,7 +469,7 @@ export function registerRegionBehaviors() {
         label: 'Show Toast',
         icon: 'fa-solid fa-bullhorn',
         fields: (fields) => ({
-            ...toastFields(fields, L('regionShowToast-Title-Hint')),
+            ...toastFields(fields, { title: L('regionShowToast-Title-Hint') }),
             shownTo: new fields.StringField({
                 required: true, blank: false, initial: 'mover',
                 choices: { everyone: 'Everyone at the table', mover: 'Only the player who walked in' },
@@ -492,7 +492,7 @@ export function registerRegionBehaviors() {
         label: 'Post to Chat',
         icon: 'fa-solid fa-message',
         fields: (fields) => ({
-            ...chatFields(fields, L('regionPostToChat-Title-Hint')),
+            ...chatFields(fields, { title: L('regionPostToChat-Title-Hint') }),
             postedTo: new fields.StringField({
                 required: true, blank: false, initial: 'everyone',
                 choices: { everyone: 'Everyone at the table', mover: 'Only the player who walked in (and the GM)' },

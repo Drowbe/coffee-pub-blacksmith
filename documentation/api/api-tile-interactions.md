@@ -58,9 +58,20 @@ Returns the type. Throws a `TypeError` on a bad spec and an `Error` for a type a
 | `user` | The player who double-clicked |
 | `settings` | This behaviour's settings, as a data model of your `fields` |
 | `state` | A plain object kept with this behaviour on the tile. Change it in `run`, read it in `reset` |
+| `outcome` | `'success'` or `'failure'`. With no roll it is `'success'` |
+| `fill(text)` | The text with its wildcards replaced |
+| `values` | The wildcards: `character`, `player`, `tile`, `items`, `roll`, `dc`, and any added by earlier behaviours |
 | `notifyGM(message)` | Report a setup problem to the GMs |
 
-A tile's behaviours run in the order the GM added them. Return `false` to stop the ones after yours; if nothing ran before it, the tile is not used up. Return `{ summary: 'opened the shop' }` to have it shown to the player and the GM after the character's name. A thrown error is logged and stops the chain.
+Each behaviour on a tile says when it runs: on success, on failure, or always. Those that are due run in the order the GM added them. Return `false` to stop the ones after yours; if nothing ran before it, a successful use does not use the tile up. A thrown error is logged and stops the chain.
+
+What `run` may return:
+
+| Property | Meaning |
+|---|---|
+| `summary` | Such as `'opened the shop'`, shown after the character's name in an automatic toast |
+| `announced` | True if you told the player yourself. The automatic toast then goes to the GMs only |
+| `values` | Wildcards for the behaviours after yours, as `{ name: 'text' }`. A name already set is added to. `character`, `player`, `tile`, `roll` and `dc` cannot be changed |
 
 `reset` receives `tile`, `settings` and `state`. The state is cleared afterwards.
 
@@ -81,8 +92,9 @@ await api.tileInteractions.set(tile, {
   roll: 'none',      // or 'skill:prc', 'save:dex', 'ability:str', 'dice', 'quick:<id>'
   dice: '',
   dc: null,
+  failUses: false,   // with once, true makes a failed roll use the tile up
   once: true,
-  behaviors: [{ type: 'coffee-pub-blacksmith.gatherItems', settings: { items: [item.uuid], quantity: 1 } }]
+  behaviors: [{ type: 'coffee-pub-blacksmith.gatherItems', when: 'success', settings: { items: [item.uuid], quantity: 1 } }]
 });
 ```
 

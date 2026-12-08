@@ -466,7 +466,7 @@
 .blacksmith-tag:hover {
     background: rgba(255, 100, 0, 0.15);
     border-color: rgba(255, 100, 0, 0.55);
-    color: rgba(255, 255, 255, 0.95);
+    color: var(--blacksmith-tool-text, rgba(255, 255, 255, 0.95));
     transform: translateY(-1px);
     box-shadow: 0 0 0 2px rgba(255, 100, 0, 0.2);
 }

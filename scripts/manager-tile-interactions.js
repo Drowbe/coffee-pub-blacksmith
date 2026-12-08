@@ -73,8 +73,18 @@ function inReach(token, tile, reach) {
 
 // ===== THE GM'S SIDE =====
 
-/** Run the behaviours in order, then record the use. */
-async function perform(tile, token, user) {
+/** Wildcards a behaviour cannot overwrite. Any other it hands back is added to what is there. */
+const FIXED_VALUES = ['character', 'player', 'tile', 'roll', 'dc'];
+
+/** Replace `{name}` with its value. One that is not a wildcard stays as typed. */
+const fillWith = (values) => (text) => String(text ?? '')
+    .replace(/\{(\w+)\}/g, (typed, name) => Object.hasOwn(values, name) ? values[name] : typed);
+
+/**
+ * Run the behaviours for this outcome in list order, then record the use.
+ * @param {{ total: number, dc: number }|null} roll - Null when none was asked, which counts as success
+ */
+async function perform(tile, token, user, roll = null) {
     if (_busy.has(tile.uuid)) return;
     _busy.add(tile.uuid);
     try {
@@ -82,9 +92,18 @@ async function perform(tile, token, user) {
         const data = usable(tile);
         if (!data) return toast([user.id], 'Nothing left', 'Someone else got there first.');
 
+        const outcome = roll && roll.total < roll.dc ? 'failure' : 'success';
+        const due = data.behaviors.filter((behavior) => behavior.when === 'always' || behavior.when === outcome);
+        const values = {
+            character: token.name, player: user.name, tile: tile.name || '', items: '',
+            roll: roll ? String(roll.total) : '', dc: roll ? String(roll.dc) : ''
+        };
+        const fill = fillWith(values);
         const summaries = [];
         let ran = 0;
-        for (const behavior of data.behaviors) {
+        let stopped = false;
+        let announced = false;
+        for (const behavior of due) {
             const entry = TileInteractionsRegistry.entry(behavior.type);
             const settings = entry ? TileInteractionsRegistry.settings(behavior.type, behavior.settings) : null;
             if (!settings) {
@@ -93,28 +112,52 @@ async function perform(tile, token, user) {
             }
             let result;
             try {
-                result = await entry.run({ tile, token, actor: token.actor, user, settings, state: behavior.state, notifyGM: tellGM });
+                result = await entry.run({ tile, token, actor: token.actor, user, settings, state: behavior.state, outcome, values, fill, notifyGM: tellGM });
             } catch (error) {
                 log(`${behavior.type} threw`, error);
                 tellGM(`${behavior.type} failed. See the console.`);
+                stopped = true;
                 break;
             }
-            if (result === false) break;
+            if (result === false) {
+                stopped = true;
+                break;
+            }
             ran += 1;
             if (result?.summary) summaries.push(result.summary);
+            if (result?.announced) announced = true;
+            for (const [name, value] of Object.entries(result?.values ?? {})) {
+                if (!FIXED_VALUES.includes(name)) values[name] = values[name] ? `${values[name]}, ${value}` : String(value);
+            }
         }
-        if (!ran) return;
 
-        // A behaviour may have removed the tile.
-        const current = tile.parent?.tiles.has(tile.id) ? TileInteractionsAPI.get(tile) : null;
-        if (current) await TileInteractionsAPI.set(tile, { ...current, behaviors: data.behaviors, used: data.once });
-        if (summaries.length) toast([user.id, ...gmIds()], token.name, summaries.join(', '));
+        // A failed roll uses it up only if the tile says so. A success does when something happened, or when a
+        // passed roll had nothing to run (a trap disarmed).
+        const spent = data.once && (outcome === 'failure'
+            ? data.failUses
+            : ran > 0 || (!!roll && !stopped && !due.length));
+        if (ran || spent) {
+            // A behaviour may have removed the tile.
+            const current = tile.parent?.tiles.has(tile.id) ? TileInteractionsAPI.get(tile) : null;
+            if (current) await TileInteractionsAPI.set(tile, { ...current, behaviors: data.behaviors, used: spent });
+        }
+
+        // The player is not told twice: a behaviour that spoke to them stands in for the automatic toast.
+        const told = announced ? gmIds() : [user.id, ...gmIds()];
+        if (outcome === 'failure') {
+            const subtitle = summaries.length
+                ? `${token.name} ${summaries.join(', ')} (rolled ${roll.total}).`
+                : `${token.name} came up empty (${roll.total}).`;
+            toast(told, 'No luck', subtitle, 'fa-solid fa-xmark');
+        } else if (summaries.length) {
+            toast(told, token.name, summaries.join(', '));
+        }
     } finally {
         _busy.delete(tile.uuid);
     }
 }
 
-/** Ask the player for the roll, and go on only if it meets the DC. A failure can be tried again. */
+/** Ask the player for the roll. What it comes to decides which behaviours run. */
 async function rollThenPerform(tile, token, user, data) {
     const roll = resolveRoll(data.roll, data.dice);
     const dc = data.dc ?? roll?.quick?.dc ?? null;
@@ -134,8 +177,7 @@ async function rollThenPerform(tile, token, user, data) {
         }
         // Closed without rolling: nothing is decided.
         if (!Number.isFinite(answer.total)) return;
-        if (answer.total < dc) return toast([user.id, ...gmIds()], 'No luck', `${token.name} came up empty (${answer.total}).`, 'fa-solid fa-xmark');
-        await perform(tile, token, user);
+        await perform(tile, token, user, { total: answer.total, dc });
     } finally {
         _rolling.delete(key);
     }

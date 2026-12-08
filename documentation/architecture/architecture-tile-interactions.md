@@ -21,14 +21,15 @@ A region does not follow a tile (a region attaches to a token only), so moving o
 
 ## The record
 
-`flags.coffee-pub-blacksmith.interaction` on the TileDocument: the trigger and roll settings, `used`, and `behaviors`, an array of `{ id, type, settings, state }`. The array is replaced whole on every write. `preCreateTile` clears `used` and every `state`, so a copy starts unused.
+`flags.coffee-pub-blacksmith.interaction` on the TileDocument: the trigger and roll settings, `used`, and `behaviors`, an array of `{ id, type, when, settings, state }`. The array is replaced whole on every write. `preCreateTile` clears `used` and every `state`, so a copy starts unused.
 
 ## A use
 
 1. The player's client hit-tests the double-click, picks the token, and asks the GM (`gmRequest` op).
 2. The GM's client re-checks the tile, the ownership and the reach.
 3. With a roll, it asks that user (`askUser`), whose client opens `rolls.promptRoll` and returns the total. The GM compares it with the DC.
-4. It runs the behaviours in order and writes `used` and the states.
+4. It runs the behaviours due for that outcome, in order, and writes `used` and the states. A failure uses the tile up only with `failUses`; a success does when something ran, or when a passed roll had nothing to run.
+5. The automatic toast goes to the player too, unless a behaviour returned `announced`.
 
 The request returns before the roll, so it does not time out while the player decides.
 
