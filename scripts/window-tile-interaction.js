@@ -88,23 +88,43 @@ export async function resetTileInteraction(tile) {
     say(reenabled || restored ? 'Reset. It can be used again.' : 'Nothing to reset.');
 }
 
-/** Reset every tile on a scene that has an interaction. One that fails does not stop the rest. */
-export async function resetSceneInteractions(scene) {
+/** Switch a tile's interaction off, or back on, leaving what it has done as it is. */
+export async function setTileDisabled(tile, disabled) {
+    const data = TileInteractionsAPI.get(tile);
+    if (!data) return false;
+    await TileInteractionsAPI.set(tile, { ...data, disabled });
+    say(disabled ? 'Disabled. Nobody can use it.' : 'Enabled.');
+    return true;
+}
+
+/** Run `work` on every tile of a scene that has an interaction, then say how many it changed. */
+async function overScene(scene, verb, work) {
     let count = 0;
     let failed = 0;
     for (const tile of scene.tiles) {
-        if (!TileInteractionsAPI.get(tile)) continue;
+        const data = TileInteractionsAPI.get(tile);
+        if (!data) continue;
         try {
-            const { reenabled, restored } = await TileInteractionsAPI.reset(tile);
-            if (reenabled || restored) count += 1;
+            if (await work(tile, data)) count += 1;
         } catch (error) {
             failed += 1;
-            postConsoleAndNotification(MODULE.NAME, `Tile interactions: could not reset tile ${tile.id}`, error, false, false);
+            postConsoleAndNotification(MODULE.NAME, `Tile interactions: could not change tile ${tile.id}`, error, false, false);
         }
     }
-    const done = count ? `Reset ${count} ${count === 1 ? 'tile' : 'tiles'} on this scene.` : 'Nothing to reset.';
-    say(failed ? `${done} ${failed} could not be reset; see the console.` : done);
+    const done = count ? `${verb} ${count} ${count === 1 ? 'tile' : 'tiles'} on this scene.` : 'Nothing to change.';
+    say(failed ? `${done} ${failed} failed; see the console.` : done);
 }
+
+export const resetSceneInteractions = (scene) => overScene(scene, 'Reset', async (tile) => {
+    const { reenabled, restored } = await TileInteractionsAPI.reset(tile);
+    return reenabled || restored;
+});
+
+export const disableSceneInteractions = (scene) => overScene(scene, 'Disabled', async (tile, data) => {
+    if (data.disabled) return false;
+    await TileInteractionsAPI.set(tile, { ...data, disabled: true });
+    return true;
+});
 
 export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
 
@@ -125,6 +145,7 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
         'tile-behavior-add': (_event, _target, win) => win?._add(),
         'tile-behavior-remove': (_event, target, win) => win?._remove(target.dataset.id),
         'tile-interaction-reset': (_event, _target, win) => win?._reset(),
+        'tile-interaction-disable': (_event, _target, win) => win?._toggleDisabled(),
         'tile-interaction-save': (_event, _target, win) => win?._save()
     };
 
@@ -166,7 +187,8 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
             showHeader: true,
             headerIcon: 'fa-solid fa-hand-pointer',
             windowTitle: 'Tile Interactions',
-            subtitle: this.draft.once && this.draft.used ? 'Used. Reset it to use it again.' : 'What happens when this tile is double-clicked',
+            subtitle: this.draft.disabled ? 'Disabled. Nobody can use it.'
+                : this.draft.once && this.draft.used ? 'Used. Reset it to use it again.' : 'What happens when this tile is double-clicked',
             showTools: false,
             showActionBar: true,
             bodyContent: `
@@ -176,7 +198,8 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
                     ${behaviors}
                     ${section('fa-solid fa-plus', 'Add a behavior', add)}
                 </form>`,
-            actionBarLeft: '<button type="button" class="blacksmith-window-btn-secondary" data-action="tile-interaction-reset"><i class="fa-solid fa-rotate-left"></i> Reset</button>',
+            actionBarLeft: `<button type="button" class="blacksmith-window-btn-secondary" data-action="tile-interaction-reset"><i class="fa-solid fa-rotate-left"></i> Reset</button>
+                <button type="button" class="blacksmith-window-btn-secondary" data-action="tile-interaction-disable"><i class="fa-solid ${this.draft.disabled ? 'fa-circle-check' : 'fa-ban'}"></i> ${this.draft.disabled ? 'Enable' : 'Disable'}</button>`,
             actionBarRight: '<button type="button" class="blacksmith-window-btn-primary" data-action="tile-interaction-save"><i class="fa-solid fa-floppy-disk"></i> Save</button>'
         };
     }
@@ -235,7 +258,16 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
         this._collect();
         await resetTileInteraction(this.tile);
         this.draft.used = false;
+        this.draft.disabled = false;
         for (const behavior of this.draft.behaviors) behavior.state = {};
+        return this.render();
+    }
+
+    async _toggleDisabled() {
+        this._collect();
+        const disabled = !TileInteractionsAPI.get(this.tile)?.disabled;
+        if (!await setTileDisabled(this.tile, disabled)) return say('Save it first.');
+        this.draft.disabled = disabled;
         return this.render();
     }
 
@@ -244,6 +276,7 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
         // The tile may have been used while this was open: that part is the tile's, not the form's.
         const current = TileInteractionsAPI.get(this.tile);
         this.draft.used = !!current?.used;
+        this.draft.disabled = !!current?.disabled;
         for (const behavior of this.draft.behaviors) {
             behavior.state = current?.behaviors.find((entry) => entry.id === behavior.id)?.state ?? {};
         }

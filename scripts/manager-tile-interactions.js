@@ -22,7 +22,7 @@ import { GMRequestAPI } from './api-gm-request.js';
 import { sendToastToUsers, ToastManager } from './api-toast.js';
 import { HookManager } from './manager-hooks.js';
 import { TileInteractionsAPI, TileInteractionsRegistry } from './api-tile-interactions.js';
-import { openTileInteractionWindow, resetTileInteraction, resetSceneInteractions } from './window-tile-interaction.js';
+import { openTileInteractionWindow, resetTileInteraction, resetSceneInteractions, setTileDisabled, disableSceneInteractions } from './window-tile-interaction.js';
 import { UIContextMenu } from './ui-context-menu.js';
 import { resolveRoll } from './utility-roll-choices.js';
 import { TileCue } from './utility-tile-cues.js';
@@ -50,7 +50,7 @@ const tellGM = (problem) => toast(gmIds(), 'Tile interactions', problem, 'fa-sol
 /** The tile's interaction, if it can be used right now. With every behaviour disabled, it cannot. */
 function usable(tile) {
     const data = TileInteractionsAPI.get(tile);
-    if (!data || tile.hidden || (data.once && data.used)) return null;
+    if (!data || data.disabled || tile.hidden || (data.once && data.used)) return null;
     return data.behaviors.some((behavior) => behavior.when !== 'never') ? data : null;
 }
 
@@ -107,7 +107,7 @@ async function perform(tile, token, user, roll = null) {
     try {
         // Asked again here: a roll takes time, and someone else may have got there first.
         const data = usable(tile);
-        if (!data) return toast([user.id], 'Nothing left', 'Someone else got there first.');
+        if (!data) return toast([user.id], 'Nothing left', TileInteractionsAPI.get(tile)?.disabled ? 'It has been switched off.' : 'Someone else got there first.');
 
         const outcome = roll && roll.total < roll.dc ? 'failure' : 'success';
         const due = data.behaviors.filter((behavior) => behavior.when === 'always' || behavior.when === outcome);
@@ -429,16 +429,19 @@ function onPointerUp(event) {
     const tile = configuredTileAt(canvas.canvasCoordinatesFromClient({ x: event.clientX, y: event.clientY }));
     if (!tile) return;
 
-    const run = (work) => () => work().catch((error) => log('reset failed', error));
+    const run = (work) => () => work().catch((error) => log('menu action failed', error));
+    const { disabled } = TileInteractionsAPI.get(tile);
     UIContextMenu.show({
         id: 'blacksmith-tile-interaction-menu',
         x: event.clientX,
         y: event.clientY,
         zones: [
             { name: 'Reset', icon: 'fa-solid fa-rotate-left', callback: run(() => resetTileInteraction(tile)) },
+            { name: disabled ? 'Enable' : 'Disable', icon: disabled ? 'fa-solid fa-circle-check' : 'fa-solid fa-ban', callback: run(() => setTileDisabled(tile, !disabled)) },
             { name: 'Edit interactions', icon: 'fa-solid fa-hand-pointer', callback: () => openTileInteractionWindow(tile) },
             { separator: true },
-            { name: 'Reset all on this scene', icon: 'fa-solid fa-arrows-rotate', callback: run(() => resetSceneInteractions(tile.parent)) }
+            { name: 'Reset all on this scene', icon: 'fa-solid fa-arrows-rotate', callback: run(() => resetSceneInteractions(tile.parent)) },
+            { name: 'Disable all on this scene', icon: 'fa-solid fa-ban', callback: run(() => disableSceneInteractions(tile.parent)) }
         ]
     });
 }
@@ -477,7 +480,7 @@ function hudButton({ className, tooltip, icon, onClick }) {
     return button;
 }
 
-/** On the HUD: the editor, lit when the tile has an interaction, and for one that does, Reset. */
+/** On the HUD: the editor, lit when the tile has an interaction, and for one that does, Reset and Disable. */
 function injectHudButtons(app, html) {
     const tile = app.document ?? app.object?.document;
     const column = rootOf(html)?.querySelector('.col.right');
@@ -495,8 +498,28 @@ function injectHudButtons(app, html) {
         className: 'blacksmith-tile-interaction-hud-reset',
         tooltip: 'Reset tile interactions',
         icon: 'fa-solid fa-rotate-left',
-        onClick: () => resetTileInteraction(tile).catch((error) => log('reset failed', error))
+        onClick: () => resetTileInteraction(tile)
+            .then(() => showDisabled(false))
+            .catch((error) => log('reset failed', error))
     }));
+
+    const toggle = hudButton({
+        className: 'blacksmith-tile-interaction-hud-disable',
+        tooltip: '',
+        icon: 'fa-solid fa-ban',
+        onClick: () => {
+            const disabled = !TileInteractionsAPI.get(tile)?.disabled;
+            setTileDisabled(tile, disabled).then(() => showDisabled(disabled)).catch((error) => log('disable failed', error));
+        }
+    });
+    // Lit while disabled. Set by hand, as the HUD does not redraw for a flag.
+    function showDisabled(disabled) {
+        toggle.classList.toggle('active', disabled);
+        toggle.dataset.tooltip = disabled ? 'Enable tile interactions' : 'Disable tile interactions';
+        toggle.setAttribute('aria-label', toggle.dataset.tooltip);
+    }
+    showDisabled(!!TileInteractionsAPI.get(tile).disabled);
+    column.append(toggle);
 }
 
 /** A pasted or duplicated tile starts unused. */

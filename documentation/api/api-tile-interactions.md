@@ -82,7 +82,7 @@ What `run` may return:
 | `getBehaviorTypes()` | Every registered behaviour: `{ type, moduleId, label, icon }` |
 | `get(tile)` | A copy of the tile's interaction, or null |
 | `set(tile, data)` | Write it. No behaviours removes it. GM only |
-| `reset(tile)` | Make it unused and restore what its behaviours changed. Returns `{ reenabled, restored }`. GM only |
+| `reset(tile)` | Make it unused and enabled, and restore what its behaviours changed. Returns `{ reenabled, restored }`. GM only |
 
 ```javascript
 await api.tileInteractions.set(tile, {
@@ -96,6 +96,7 @@ await api.tileInteractions.set(tile, {
   dc: null,
   failUses: false,   // with once, true makes a failed roll use the tile up
   once: true,
+  disabled: false,   // true: nobody can use it until it is enabled or reset
   behaviors: [{ type: 'coffee-pub-blacksmith.gatherItems', when: 'success', settings: { items: [item.uuid], quantity: 1 } }]
 });
 ```
