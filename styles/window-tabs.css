@@ -108,18 +108,6 @@
     color: color-mix(in srgb, var(--blacksmith-window-accent-color, #ac9f81) 18%, #000);
 }
 
-/* A way to remove the tab it sits on. Its own data-action, so the click is not a selection. */
-.blacksmith-tab-close {
-    display: inline-flex;
-    margin-left: 4px;
-    padding: 0 3px;
-    border-radius: var(--blacksmith-radius-md, 4px);
-}
-
-.blacksmith-tab-close:hover {
-    background: rgba(0, 0, 0, 0.25);
-}
-
 .blacksmith-tab-panel {
     padding: 12px;
     border: 1px solid var(--blacksmith-window-accent-color, #ac9f81);

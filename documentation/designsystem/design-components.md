@@ -146,8 +146,8 @@ markup.
 
 **Attached** -- `.blacksmith-tabs.is-attached` followed directly by `.blacksmith-tab-panel` joins folder tabs to
 an accent-bordered panel. Use it when the tabs sit partway down a body, where plain tabs read as buttons and
-nothing shows what they control. A `.blacksmith-tab-close` span with its own `data-action`, inside a tab,
-removes that tab.
+nothing shows what they control. Nothing can be clicked inside a tab: Foundry sets `pointer-events: none` on everything inside a button, so
+put any extra control beside it.
 
 ### Form controls
 

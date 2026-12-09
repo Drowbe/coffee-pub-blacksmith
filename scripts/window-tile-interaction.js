@@ -185,7 +185,7 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
 
         const tabs = this.draft.chains.map((chain) => `
             <button type="button" class="blacksmith-tab${chain === active ? ' is-active' : ''}" data-action="tile-tab" data-value="${esc(chain.id)}">
-                <i class="${TRIGGER_ICONS[chain.trigger] ?? 'fa-solid fa-bolt'}"></i><span>${esc(tabLabel(chain, this.draft.chains))}</span>${chain.used ? '<i class="fa-solid fa-check" data-tooltip="Used"></i>' : ''}${chain === active ? '<span class="blacksmith-tab-close" data-action="tile-tab-delete" data-tooltip="Delete this trigger" aria-label="Delete this trigger"><i class="fa-solid fa-xmark"></i></span>' : ''}
+                <i class="${TRIGGER_ICONS[chain.trigger] ?? 'fa-solid fa-bolt'}"></i><span>${esc(tabLabel(chain, this.draft.chains))}</span>${chain.used ? '<i class="fa-solid fa-check" data-tooltip="Used"></i>' : ''}
             </button>`).join('');
 
         const behaviors = (active?.behaviors ?? []).map((behavior, index) => {
@@ -234,6 +234,7 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
                     <nav class="blacksmith-tabs is-attached">
                         ${tabs}
                         <button type="button" class="blacksmith-tab" data-action="tile-tab-add"><i class="fa-solid fa-plus"></i><span>Add trigger</span></button>
+                        ${active ? '<button type="button" class="blacksmith-window-btn-secondary blacksmith-tile-interaction-delete" data-action="tile-tab-delete"><i class="fa-solid fa-trash"></i> Delete this trigger</button>' : ''}
                     </nav>
                     <div class="blacksmith-tab-panel">${panel}</div>
                 </form>`,
@@ -338,21 +339,20 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
         });
     }
 
-    /** One with behaviours is asked about first: the × is small and they are the work. */
+    /** Asked first, always: it takes the trigger's behaviors with it. */
     async _deleteChain() {
         this._collect();
         const chain = this.chain;
         if (!chain) return;
-        if (chain.behaviors.length) {
-            const confirmed = await DialogAPI.confirm({
-                title: 'Delete trigger',
-                content: `<p>Delete <strong>${foundry.utils.escapeHTML(tabLabel(chain, this.draft.chains))}</strong> and its behaviors?</p>`,
-                confirmLabel: 'Delete',
-                confirmIcon: 'fa-solid fa-trash',
-                destructive: true
-            });
-            if (!confirmed) return;
-        }
+        const count = chain.behaviors.length;
+        const confirmed = await DialogAPI.confirm({
+            title: 'Delete trigger',
+            content: `<p>Delete <strong>${foundry.utils.escapeHTML(tabLabel(chain, this.draft.chains))}</strong>${count ? ` and its ${count === 1 ? 'behavior' : `${count} behaviors`}` : ''}?</p>`,
+            confirmLabel: 'Delete',
+            confirmIcon: 'fa-solid fa-trash',
+            destructive: true
+        });
+        if (!confirmed) return;
         return this._change(() => {
             const index = this.draft.chains.indexOf(chain);
             if (index < 0) return;

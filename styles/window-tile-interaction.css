@@ -18,6 +18,14 @@ form.blacksmith-tile-interaction-form {
     text-align: center;
 }
 
+/* Delete sits at the end of the tab row, with the tabs it removes one of. */
+.blacksmith-tile-interaction-delete {
+    margin-left: auto;
+    align-self: center;
+    flex: 0 0 auto;
+    width: auto;
+}
+
 .blacksmith-tile-interaction-controls {
     margin-left: auto;
     display: flex;
