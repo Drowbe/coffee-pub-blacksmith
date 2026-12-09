@@ -48,6 +48,13 @@ a type and a CONFIG id. Tools are per-actor and dice are a whole formula, and ne
 collapses to the two fields a quick roll stores. Both would need a wider record and a
 wider builder. Verified by building one of each and firing it.
 
+## Tile interactions
+
+### A trigger that waits for another
+
+Each trigger tab runs on its own. Nothing can require that another has happened first ("the lever only after
+the keyhole"). It would be a "Only after" choice on a tab, naming another tab.
+
 ## Now - stack ranked
 
 The order the author would pick work up in today, and **the only place priority is expressed** -- the

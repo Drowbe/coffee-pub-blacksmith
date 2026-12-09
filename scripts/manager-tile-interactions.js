@@ -2,7 +2,7 @@
 // ===== MANAGER-TILE-INTERACTIONS.JS ===============================
 // ==================================================================
 //
-// Using a tile: the double-click, the cue that says it can be used, the roll, running its behaviours, and the
+// Setting a tile off: the pointer and movement triggers, the cue, the roll, running the behaviours, and the
 // GM's controls.
 // The record and the registry are api-tile-interactions.js.
 //
@@ -10,6 +10,7 @@
 //     pointer is read off the canvas element and hit-tested against the tiles that have an interaction.
 //   - The player's client only asks. The GM's client re-checks everything and does every write, so two players
 //     cannot both take the same thing. Reach is worked out from documents, because the GM may be elsewhere.
+//   - Movement is watched by the GM's client alone, from `moveToken`.
 //   - A required roll opens the roll window on that player's screen, with no chat card.
 //   - The cue (utility-tile-cues.js) is drawn above the map, where fog does not cover it, so it is only drawn
 //     where the tile is seen.
@@ -37,7 +38,11 @@ const SOLID_ALPHA = 0.1;
 /** Roll windows open on this client. Kept here, where the window is, so a reload forgets them with it. */
 const _rolling = new Set();
 const rollKey = (tileUuid, tokenUuid) => `${tileUuid}|${tokenUuid}`;
-const _busy = new Set();
+const POINTER_TRIGGERS = ['dblclick', 'click', 'hover'];
+/** In the order they happen when one move does several. */
+const MOVE_TRIGGERS = ['moveNear', 'moveOnto', 'moveOff'];
+/** How soon the same tile can be set off again by the same gesture, in milliseconds. */
+const COOLDOWN_MS = { click: 800, hover: 3000 };
 
 const log = (message, error) => postConsoleAndNotification(MODULE.NAME, `Tile interactions: ${message}`, error, false, false);
 const gmIds = () => game.users.filter((user) => user.isGM && user.active).map((user) => user.id);
@@ -49,24 +54,30 @@ function toast(userIds, title, subtitle, icon = 'fa-solid fa-hand-pointer', dura
 /** A setup problem, which is the GM's to hear about and not the player's. */
 const tellGM = (problem) => toast(gmIds(), 'Tile interactions', problem, 'fa-solid fa-triangle-exclamation', 10);
 
-/** The tile's interaction, if it can be used right now. With every behaviour disabled, it cannot. */
+/** A chain that still has something to do. */
+const isLive = (chain) => !chain.used && chain.behaviors.some((behavior) => behavior.when !== 'never');
+
+/** The tile's interaction, if it can be used right now: not switched off, hidden or spent, with a live chain. */
 function usable(tile) {
     const data = TileInteractionsAPI.get(tile);
-    if (!data || data.disabled || tile.hidden || (data.once && data.used)) return null;
-    return data.behaviors.some((behavior) => behavior.when !== 'never') ? data : null;
+    if (!data || data.disabled || data.used || tile.hidden) return null;
+    return data.chains.some(isLive) ? data : null;
 }
 
 // ===== WHO =====
 
-/** Whether this user could use it with some token. NPC and GM-only tiles are the GM's alone. */
-const allowsUser = (data, user) => user.isGM || !['gm', 'npcs'].includes(data.who);
+/** Whether this user could set a chain off with some token. NPC and GM-only ones are the GM's alone. */
+const allowsUser = (chain, user) => user.isGM || !['gm', 'npcs'].includes(chain.who);
 
-/** Whether this token is of the kind that may use it. A player's token is one a player owns. */
-function allowsToken(data, token) {
-    if (data.who === 'players') return !!token.actor?.hasPlayerOwner;
-    if (data.who === 'npcs') return !token.actor?.hasPlayerOwner;
+/** Whether this token is of the kind that may. A player's token is one a player owns. */
+function allowsToken(chain, token) {
+    if (chain.who === 'players') return !!token.actor?.hasPlayerOwner;
+    if (chain.who === 'npcs') return !token.actor?.hasPlayerOwner;
     return true;
 }
+
+/** The live chains waiting for this trigger that this user could set off, in tab order. */
+const chainsFor = (data, trigger, user) => data.chains.filter((chain) => isLive(chain) && chain.trigger === trigger && allowsUser(chain, user));
 
 // ===== REACH =====
 
@@ -78,93 +89,175 @@ function tileBox(tile) {
     return { left, top, right: left + tile.width, bottom: top + tile.height };
 }
 
+/** The box a token covers at a position. Its width and height are in grid squares. */
+function tokenBox(position, scene) {
+    const size = scene.grid.size;
+    const right = position.x + (position.width * (scene.grid.sizeX ?? size));
+    const bottom = position.y + (position.height * (scene.grid.sizeY ?? size));
+    return { left: position.x, top: position.y, right, bottom };
+}
+
+/** The clear ground between two boxes, in pixels. */
+const gap = (a, b) => Math.max(0, a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom);
+
 /** Reach 1 is touching or beside the tile: less than that many squares of clear ground between the two. */
 function inReach(token, tile, reach) {
     if (token.parent !== tile.parent) return false;
     if (reach === null) return true;
-    const size = token.parent.grid.size;
-    const box = tileBox(tile);
-    const right = token.x + (token.width * (token.parent.grid.sizeX ?? size));
-    const bottom = token.y + (token.height * (token.parent.grid.sizeY ?? size));
-    const gap = Math.max(0, box.left - right, token.x - box.right, box.top - bottom, token.y - box.bottom);
-    return gap < reach * size;
+    return gap(tokenBox(token, token.parent), tileBox(tile)) < reach * token.parent.grid.size;
 }
 
-// ===== THE GM'S SIDE =====
+// ===== MOVEMENT =====
 
-/** Wildcards a behaviour cannot overwrite. Any other it hands back is added to what is there. */
-const FIXED_VALUES = ['character', 'player', 'tile', 'roll', 'dc'];
+const holds = (box, x, y) => x > box.left && x < box.right && y > box.top && y < box.bottom;
+const centre = (box) => [(box.left + box.right) / 2, (box.top + box.bottom) / 2];
 
-/** Replace `{name}` with its value. One that is not a wildcard stays as typed. */
-const fillWith = (values) => (text) => String(text ?? '')
-    .replace(/\{(\w+)\}/g, (typed, name) => Object.hasOwn(values, name) ? values[name] : typed);
+/** The positions along a move, close enough together that a token cannot step over a tile unseen. */
+function pathOf(token, movement) {
+    const size = { width: token.width, height: token.height };
+    const points = [movement.origin, ...movement.passed.waypoints].map((point) => ({ ...size, ...point }));
+    const step = token.parent.grid.size / 4;
+    const path = [points[0]];
+    for (let i = 1; i < points.length; i++) {
+        const from = points[i - 1];
+        const to = points[i];
+        const parts = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / step));
+        for (let part = 1; part <= parts; part++) {
+            path.push({ ...to, x: from.x + ((to.x - from.x) * part / parts), y: from.y + ((to.y - from.y) * part / parts) });
+        }
+    }
+    return path;
+}
 
-/**
- * Run the behaviours for this outcome in list order, then record the use.
- * @param {{ total: number, dc: number }|null} roll - Null when none was asked, which counts as success
- */
-async function perform(tile, token, user, roll = null) {
-    if (_busy.has(tile.uuid)) return;
-    _busy.add(tile.uuid);
-    try {
-        // Asked again here: a roll takes time, and someone else may have got there first.
-        const data = usable(tile);
-        if (!data) return toast([user.id], 'Nothing left', TileInteractionsAPI.get(tile)?.disabled ? 'It has been switched off.' : 'Someone else got there first.');
-
-        const outcome = roll && roll.total < roll.dc ? 'failure' : 'success';
-        const due = data.behaviors.filter((behavior) => behavior.when === 'always' || behavior.when === outcome);
-        const values = {
-            character: token.name, player: user.name, tile: tile.name || '', items: '',
-            roll: roll ? String(roll.total) : '', dc: roll ? String(roll.dc) : ''
+/** Which movement triggers a path sets off for a tile, `proximity` squares counting as near. On is the middle of one inside the other. */
+function movesAcross(tile, proximity, scene, path) {
+    const box = tileBox(tile);
+    const where = (position) => {
+        // On another floor of a layered scene it is neither on nor near.
+        if (tile.levels?.size && position.level && !tile.levels.has(position.level)) return { on: false, near: false };
+        const token = tokenBox(position, scene);
+        return {
+            on: holds(box, ...centre(token)) || holds(token, ...centre(box)),
+            near: gap(token, box) < proximity * scene.grid.size
         };
-        const fill = fillWith(values);
-        let ran = 0;
-        let stopped = false;
-        for (const behavior of due) {
-            const entry = TileInteractionsRegistry.entry(behavior.type);
-            const settings = entry ? TileInteractionsRegistry.settings(behavior.type, behavior.settings) : null;
-            if (!settings) {
-                tellGM(`${behavior.type} is not available, so it was skipped.`);
-                continue;
-            }
-            let result;
-            try {
-                result = await entry.run({ tile, token, actor: token.actor, user, settings, state: behavior.state, outcome, values, fill, notifyGM: tellGM });
-            } catch (error) {
-                log(`${behavior.type} threw`, error);
-                tellGM(`${behavior.type} failed. See the console.`);
-                stopped = true;
-                break;
-            }
-            if (result === false) {
-                stopped = true;
-                break;
-            }
-            ran += 1;
-            for (const [name, value] of Object.entries(result?.values ?? {})) {
-                if (!FIXED_VALUES.includes(name)) values[name] = values[name] ? `${values[name]}, ${value}` : String(value);
-            }
-        }
+    };
+    const happened = new Set();
+    let last = where(path[0]);
+    for (const position of path.slice(1)) {
+        const now = where(position);
+        if (now.near && !last.near) happened.add('moveNear');
+        if (now.on && !last.on) happened.add('moveOnto');
+        if (!now.on && last.on) happened.add('moveOff');
+        last = now;
+    }
+    return happened;
+}
 
-        // A failed roll uses it up only if the tile says so. A success does when something happened, or when a
-        // passed roll had nothing to run (a trap disarmed).
-        const spent = data.once && (outcome === 'failure'
-            ? data.failUses
-            : ran > 0 || (!!roll && !stopped && !due.length));
-        if (ran || spent) {
-            // A behaviour may have removed the tile.
-            const current = tile.parent?.tiles.has(tile.id) ? TileInteractionsAPI.get(tile) : null;
-            if (current) await TileInteractionsAPI.set(tile, { ...current, behaviors: data.behaviors, used: spent });
-        }
-    } finally {
-        _busy.delete(tile.uuid);
+/** On the active GM's client: set off whatever the move passed. An undo and a hidden token set off nothing. */
+function onTokenMoved(token, movement, _operation, user) {
+    if (!game.users.activeGM?.isSelf || movement.method === 'undo' || token.hidden || !token.actor) return;
+    const scene = token.parent;
+    let path = null;
+    for (const tile of scene.tiles) {
+        const data = usable(tile);
+        if (!data) continue;
+        const waiting = MOVE_TRIGGERS.flatMap((trigger) => chainsFor(data, trigger, user)).filter((chain) => allowsToken(chain, token));
+        if (!waiting.length) continue;
+        path ??= pathOf(token, movement);
+        const crossed = waiting.filter((chain) => movesAcross(tile, chain.proximity, scene, path).has(chain.trigger));
+        fireAll(tile, token, user, crossed).catch((error) => log('movement trigger failed', error));
     }
 }
 
+const _queue = new Map();
+
+/** One run at a time on a tile, in the order asked, so each sees what the last one did. */
+function inTurn(key, work) {
+    const next = (_queue.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
+    _queue.set(key, next);
+    return next.finally(() => {
+        if (_queue.get(key) === next) _queue.delete(key);
+    });
+}
+
+/** Set chains off one after another, so a second roll window waits for the first to be answered. */
+async function fireAll(tile, token, user, chains) {
+    for (const [index, chain] of chains.entries()) {
+        // An earlier one in this run ended or hid the tile: that is not "someone else got there first".
+        if (index && !usable(tile)) return;
+        if (chain.roll === 'none') await perform(tile, token, user, chain);
+        else await rollThenPerform(tile, token, user, chain);
+    }
+}
+
+/**
+ * Run a chain's behaviours for this outcome in list order, then record what that leaves behind.
+ * @param {{ total: number, dc: number }|null} roll - Null when none was asked, which counts as success
+ */
+const perform = (tile, token, user, { id: chainId, trigger }, roll = null) => inTurn(tile.uuid, async () => {
+    // Asked again here: a roll takes time, and someone else may have got there first.
+    const chain = usable(tile)?.chains.find((entry) => entry.id === chainId && isLive(entry));
+    if (!chain) {
+        // Said only to someone who clicked or rolled: a token walking past is not waiting to hear.
+        if (roll || trigger === 'click' || trigger === 'dblclick') {
+            toast([user.id], 'Nothing left', TileInteractionsAPI.get(tile)?.disabled ? 'It has been switched off.' : 'Someone else got there first.');
+        }
+        return;
+    }
+
+    const outcome = roll && roll.total < roll.dc ? 'failure' : 'success';
+    const due = chain.behaviors.filter((behavior) => behavior.when === 'always' || behavior.when === outcome);
+    const values = {
+        character: token.name, player: user.name, tile: tile.name || '', items: '',
+        roll: roll ? String(roll.total) : '', dc: roll ? String(roll.dc) : ''
+    };
+    const fill = fillWith(values);
+    let ran = 0;
+    let stopped = false;
+    for (const behavior of due) {
+        const entry = TileInteractionsRegistry.entry(behavior.type);
+        const settings = entry ? TileInteractionsRegistry.settings(behavior.type, behavior.settings) : null;
+        if (!settings) {
+            tellGM(`${behavior.type} is not available, so it was skipped.`);
+            continue;
+        }
+        let result;
+        try {
+            result = await entry.run({ tile, token, actor: token.actor, user, event: chain.trigger, settings, state: behavior.state, outcome, values, fill, notifyGM: tellGM });
+        } catch (error) {
+            log(`${behavior.type} threw`, error);
+            tellGM(`${behavior.type} failed. See the console.`);
+            stopped = true;
+            break;
+        }
+        if (result === false) {
+            stopped = true;
+            break;
+        }
+        ran += 1;
+        for (const [name, value] of Object.entries(result?.values ?? {})) {
+            if (!FIXED_VALUES.includes(name)) values[name] = values[name] ? `${values[name]}, ${value}` : String(value);
+        }
+    }
+
+    // A failed roll counts only if the chain says so. A success counts when something happened, or when a passed
+    // roll had nothing to run (a trap disarmed).
+    const done = outcome === 'failure' ? chain.failUses : ran > 0 || (!!roll && !stopped && !due.length);
+    const chainUsed = done && chain.after === 'chain';
+    const tileUsed = done && chain.after === 'tile';
+    if (!ran && !chainUsed && !tileUsed) return;
+
+    // A behaviour may have removed the tile.
+    const current = tile.parent?.tiles.has(tile.id) ? TileInteractionsAPI.get(tile) : null;
+    if (!current) return;
+    const chains = current.chains.map((entry) => entry.id === chain.id ? { ...entry, behaviors: chain.behaviors, used: chainUsed } : entry);
+    await TileInteractionsAPI.set(tile, { ...current, chains, used: current.used || tileUsed });
+});
+
 /** Ask the player for the roll. What it comes to decides which behaviours run. */
-async function rollThenPerform(tile, token, user, data) {
-    const roll = resolveRoll(data.roll, data.dice);
-    const dc = data.dc ?? roll?.quick?.dc ?? null;
+async function rollThenPerform(tile, token, user, chain) {
+    const roll = resolveRoll(chain.roll, chain.dice);
+    const dc = chain.dc ?? roll?.quick?.dc ?? null;
     if (!roll?.value) return tellGM('Its roll is missing (a deleted Quick Roll, or an empty dice formula).');
     if (dc === null) return tellGM('It asks for a roll but has no DC.');
 
@@ -177,21 +270,21 @@ async function rollThenPerform(tile, token, user, data) {
     }
     // Closed without rolling: nothing is decided.
     if (!Number.isFinite(answer.total)) return;
-    await perform(tile, token, user, { total: answer.total, dc });
+    await perform(tile, token, user, chain, { total: answer.total, dc });
 }
 
 /** The op. Everything in the payload came from a client, so all of it is checked again. */
-async function handleUse({ tileUuid, tokenUuid } = {}, user) {
+async function handleUse({ tileUuid, tokenUuid, event } = {}, user) {
     const tile = await fromUuid(tileUuid);
     const token = await fromUuid(tokenUuid);
     if (tile?.documentName !== 'Tile' || token?.documentName !== 'Token') return { ok: false };
     const data = usable(tile);
-    if (!data || !allowsUser(data, user) || !allowsToken(data, token)) return { ok: false };
-    if (!token.actor?.testUserPermission(user, 'OWNER') || !inReach(token, tile, data.reach)) return { ok: false };
+    if (!data || !POINTER_TRIGGERS.includes(event) || !token.actor?.testUserPermission(user, 'OWNER')) return { ok: false };
+    const chains = chainsFor(data, event, user).filter((chain) => allowsToken(chain, token) && inReach(token, tile, chain.reach));
+    if (!chains.length) return { ok: false };
 
-    // Not awaited past here: a roll takes as long as the player does, and the request does not wait.
-    const work = data.roll === 'none' ? perform(tile, token, user) : rollThenPerform(tile, token, user, data);
-    work.catch((error) => log('use failed', error));
+    // Not awaited: a roll takes as long as the player does, and the request does not wait.
+    fireAll(tile, token, user, chains).catch((error) => log('use failed', error));
     return { ok: true };
 }
 
@@ -223,14 +316,16 @@ function canSee(tile) {
     return canvas.visibility.testVisibility(centre, { tolerance: Math.min(bounds.width, bounds.height) / 4 });
 }
 
-// Which tiles on the viewed scene this user can use. Re-read twice a second, not every frame.
+// Which tiles on the viewed scene this user can set off, and by what. Re-read twice a second, not every frame.
 let _list = { at: 0, entries: [] };
 function usableTiles() {
     if (performance.now() - _list.at > 500) {
         const entries = [];
         for (const tile of canvas.scene.tiles) {
             const data = usable(tile);
-            if (data && allowsUser(data, game.user)) entries.push({ tile, data });
+            if (!data) continue;
+            const listens = new Set(data.chains.filter((chain) => isLive(chain) && allowsUser(chain, game.user)).map((chain) => chain.trigger));
+            if (listens.size) entries.push({ tile, data, listens });
         }
         _list = { at: performance.now(), entries };
     }
@@ -239,31 +334,36 @@ function usableTiles() {
 
 const topmost = (a, b) => (b.elevation - a.elevation) || (b.sort - a.sort);
 
-/** The topmost usable tile under a point, or null. A threshold of 0 counts the tile's whole rectangle. */
-function tileAt(point) {
+/** The topmost usable tile under a point that `wanted` accepts, or null. A threshold of 0 counts the whole rectangle. */
+function tileAt(point, wanted) {
     return usableTiles()
-        .filter(({ tile, data }) => canSee(tile) && tile.object.mesh.containsCanvasPoint(point, data.solidOnly ? SOLID_ALPHA : 0))
+        .filter((found) => wanted(found) && canSee(found.tile)
+            && found.tile.object.mesh.containsCanvasPoint(point, found.data.solidOnly ? SOLID_ALPHA : 0))
         .sort((a, b) => topmost(a.tile, b.tile))[0] ?? null;
 }
 
-/** The tile this pointer event is using. A token under the pointer keeps its own gestures. */
-function tileUnder(event) {
+/** The tile under this pointer event. A token under the pointer keeps its own gestures. */
+function tileUnder(event, wanted) {
     if (!canvas?.ready || event.target !== canvas.app.view) return null;
     if (canvas.activeLayer !== canvas.tokens || canvas.tokens.hover) return null;
-    return tileAt(canvas.canvasCoordinatesFromClient({ x: event.clientX, y: event.clientY }));
+    return tileAt(canvas.canvasCoordinatesFromClient({ x: event.clientX, y: event.clientY }), wanted);
 }
 
 // With core's "Left-Click to Release Objects" on, the first click of the double-click lands on bare map and
 // drops the selection before `dblclick` fires. So the selection is noted as the button goes down.
 let _selection = { tokens: [], at: 0 };
 
-// Where the right button went down, to tell a right-click from a right-drag, which pans the map.
+// Where each button went down, to tell a click from a drag: left drags a selection box, right pans the map.
+let _leftDown = null;
 let _rightDown = null;
+
+const dragged = (down, event) => !down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 5;
 
 function onPointerDown(event) {
     if (!canvas?.ready || event.target !== canvas.app.view) return;
     if (event.button === 2) _rightDown = { x: event.clientX, y: event.clientY };
     if (event.button !== 0) return;
+    _leftDown = { x: event.clientX, y: event.clientY };
     const tokens = canvas.tokens.controlled.map((token) => token.document);
     if (tokens.length) _selection = { tokens, at: Date.now() };
 }
@@ -278,8 +378,8 @@ const selectedTokens = () => canvas.tokens.controlled.length
  * player's, or on an NPC tile an NPC.
  * @returns {{ token: TokenDocument|null, title?: string, problem?: string }}
  */
-function reachingToken(tile, data) {
-    const reaches = (token) => token.actor?.isOwner && allowsToken(data, token) && inReach(token, tile, data.reach);
+function reachingToken(tile, chain) {
+    const reaches = (token) => token.actor?.isOwner && allowsToken(chain, token) && inReach(token, tile, chain.reach);
     const selected = selectedTokens();
     const chosen = selected.find(reaches);
     if (chosen) return { token: chosen };
@@ -290,39 +390,48 @@ function reachingToken(tile, data) {
         return own ? { token: own } : { token: null, problem: 'Move your character closer.' };
     }
     if (selected.length) {
-        const right = selected.find((token) => allowsToken(data, token));
+        const right = selected.find((token) => allowsToken(chain, token));
         return right
             ? { token: null, problem: `${right.name} is not close enough.` }
             : { token: null, title: 'Cannot use it', problem: `${selected[0].name} is not who this tile is for.` };
     }
-    const likely = data.who === 'npcs' ? others : others.filter((token) => token.actor.hasPlayerOwner);
+    const likely = chain.who === 'npcs' ? others : others.filter((token) => token.actor.hasPlayerOwner);
     if (likely.length === 1) return { token: likely[0] };
     return { token: null, problem: likely.length ? 'Several tokens are in reach. Select one.' : 'Nobody is close enough. Select a token that is.' };
 }
 
-async function onDoubleClick(event) {
-    if (event.button !== 0) return;
-    const found = tileUnder(event);
-    if (!found) return;
+const _fired = new Map();
 
-    const { token, title, problem } = reachingToken(found.tile, found.data);
-    if (!token) {
-        ToastManager.show({ title: title ?? 'Out of reach', subtitle: problem, icon: 'fa-solid fa-hand-pointer', duration: 5 });
-        return;
-    }
-    if (_rolling.has(rollKey(found.tile.uuid, token.uuid))) {
-        ToastManager.show({ title: 'Already rolling', subtitle: 'The roll window is open.', icon: 'fa-solid fa-dice-d20', duration: 5 });
-        return;
-    }
-    const answer = await GMRequestAPI.request(USE_OP, { tileUuid: found.tile.uuid, tokenUuid: token.uuid });
+/** A pointer trigger on this client: pick the token and ask the GM. A hover never complains. */
+async function use({ tile, data }, event) {
+    const quiet = event === 'hover';
+    // A GM's pointer crosses the map all session: hovering counts only with a token selected.
+    if (quiet && game.user.isGM && !selectedTokens().length) return;
+    const key = `${event}|${tile.uuid}`;
+    if (performance.now() - (_fired.get(key) ?? -Infinity) < (COOLDOWN_MS[event] ?? 0)) return;
+    _fired.set(key, performance.now());
+
+    const say = (title, subtitle, icon = 'fa-solid fa-hand-pointer') => {
+        if (!quiet) ToastManager.show({ title, subtitle, icon, duration: 5 });
+    };
+    // The first chain with a token to serve it; failing all, why the first could not.
+    const tried = chainsFor(data, event, game.user).map((chain) => reachingToken(tile, chain));
+    const { token, title, problem } = tried.find((found) => found.token) ?? tried[0] ?? {};
+    if (!token) return say(title ?? 'Out of reach', problem);
+    if (_rolling.has(rollKey(tile.uuid, token.uuid))) return say('Already rolling', 'The roll window is open.', 'fa-solid fa-dice-d20');
+
+    const answer = await GMRequestAPI.request(USE_OP, { tileUuid: tile.uuid, tokenUuid: token.uuid, event });
     if (answer?.ok) return;
     // A refusal is never silent: the pointer said this could be used.
-    const noGM = answer?.code === GMRequestAPI.CODES.NO_ACTIVE_GM;
-    ToastManager.show({
-        title: noGM ? 'No GM connected' : 'Cannot use it',
-        subtitle: noGM ? 'This needs a GM in the world.' : 'You cannot use this right now.',
-        icon: 'fa-solid fa-hand-pointer', duration: 5
-    });
+    if (answer?.code === GMRequestAPI.CODES.NO_ACTIVE_GM) say('No GM connected', 'This needs a GM in the world.');
+    else say('Cannot use it', 'You cannot use this right now.');
+}
+
+/** The `click` and `dblclick` events. */
+async function onClick(event) {
+    if (event.button !== 0 || dragged(_leftDown, event)) return;
+    const found = tileUnder(event, ({ listens }) => listens.has(event.type));
+    if (found) await use(found, event.type);
 }
 
 // ===== THE CUE =====
@@ -332,11 +441,11 @@ let _pointerSet = false;
 let _moveQueued = null;
 const _cues = new Map();
 
-/** Show the hand pointer over a tile that advertises itself, and give the canvas its own cursor back after. */
+/** Light the tile under the pointer, with a hand if it can be clicked, and give the canvas its own cursor after. */
 function applyPointer(found) {
-    _hovered = found && found.data.cue !== 'none' ? found.tile.id : null;
+    _hovered = found?.tile.id ?? null;
     if (!canvas?.app?.view) return;
-    if (_hovered) {
+    if (found && (found.listens.has('click') || found.listens.has('dblclick'))) {
         canvas.app.view.style.cursor = 'var(--cursor-pointer)';
         _pointerSet = true;
     } else if (_pointerSet) {
@@ -344,6 +453,18 @@ function applyPointer(found) {
         canvas.app.view.style.cursor = events.cursorStyles[events.currentCursor] ?? '';
         _pointerSet = false;
     }
+}
+
+// The tile the pointer is on, so a hover trigger goes off on arriving and not on every move.
+let _over = null;
+
+function onPointerRest(event) {
+    applyPointer(tileUnder(event, ({ data }) => data.cue !== 'none'));
+    const found = tileUnder(event, ({ listens }) => listens.has('hover'));
+    const id = found?.tile.id ?? null;
+    if (id === _over) return;
+    _over = id;
+    if (found) use(found, 'hover').catch((error) => log('hover failed', error));
 }
 
 // Once a frame, and after the canvas has set its own cursor for the same move.
@@ -354,7 +475,7 @@ function onPointerMove(event) {
     requestAnimationFrame(() => {
         const latest = _moveQueued;
         _moveQueued = null;
-        applyPointer(tileUnder(latest));
+        onPointerRest(latest);
     });
 }
 
@@ -415,7 +536,7 @@ function onPointerUp(event) {
     if (event.button !== 2) return;
     const down = _rightDown;
     _rightDown = null;
-    if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 5) return;
+    if (dragged(down, event)) return;
     if (!game.user?.isGM || !canvas?.ready || event.target !== canvas.app.view) return;
     if (canvas.activeLayer !== canvas.tokens || canvas.tokens.hover) return;
     const tile = configuredTileAt(canvas.canvasCoordinatesFromClient({ x: event.clientX, y: event.clientY }));
@@ -521,13 +642,15 @@ function startUnused(tile) {
     const data = TileInteractionsAPI.get(tile);
     if (!data) return;
     // One copied after it hid or showed itself starts as it was before that.
-    const before = data.behaviors
+    const behaviors = data.chains.flatMap((chain) => chain.behaviors);
+    const before = behaviors
         .flatMap((behavior) => behavior.type === `${MODULE.ID}.tileVisibility` ? behavior.state.before ?? [] : [])
         .find((entry) => entry.uuid === null);
     if (before) tile.updateSource({ hidden: before.hidden });
 
     data.used = false;
-    for (const behavior of data.behaviors) behavior.state = {};
+    for (const chain of data.chains) chain.used = false;
+    for (const behavior of behaviors) behavior.state = {};
     tile.updateSource({ [`flags.${MODULE.ID}.interaction`]: data });
 }
 
@@ -545,18 +668,22 @@ export class TileInteractionManager {
         window.addEventListener('pointerdown', onPointerDown, true);
         window.addEventListener('pointerup', onPointerUp, true);
         window.addEventListener('pointermove', onPointerMove);
-        window.addEventListener('dblclick', (event) => {
-            onDoubleClick(event).catch((error) => log('double-click failed', error));
-        });
+        for (const type of ['click', 'dblclick']) {
+            window.addEventListener(type, (event) => {
+                onClick(event).catch((error) => log(`${type} failed`, error));
+            });
+        }
 
         hook('renderTileConfig', 'add the editor button to the tile config', injectConfigButton);
         hook('renderTileHUD', 'add the editor and reset buttons to the tile HUD', injectHudButtons);
         hook('preCreateTile', 'a copied tile starts unused', startUnused);
+        hook('moveToken', 'set off movement triggers', onTokenMoved);
         hook('canvasReady', 'start drawing cues', startCues);
         hook('canvasTearDown', 'drop the cues with the scene', () => {
             clearCues();
             _list = { at: 0, entries: [] };
             _hovered = null;
+            _over = null;
         });
         if (canvas?.ready) startCues();
     }

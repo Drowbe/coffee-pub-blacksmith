@@ -1,76 +1,71 @@
 // ==================================================================
 // ===== WINDOW-TILE-INTERACTION.JS =================================
 // ==================================================================
-// The GM's editor for one tile's interaction. The fields are drawn from data fields, so a behaviour another
-// module registers gets a form without this window knowing anything about it.
+// The GM's editor for one tile's interaction: how the tile looks, then a tab for each trigger, read top to
+// bottom as when, check, then, afterwards. The fields are drawn from data fields, so a behaviour another module
+// registers gets a form without this window knowing anything about it.
 
 import { MODULE } from './const.js';
 import { postConsoleAndNotification } from './api-core.js';
 import { BlacksmithWindowBaseV2 } from './window-base.js';
 import { ToastManager } from './api-toast.js';
-import { TileInteractionsAPI, TileInteractionsRegistry, TILE_INTERACTION_DEFAULTS } from './api-tile-interactions.js';
+import { TileInteractionsAPI, TileInteractionsRegistry, TILE_INTERACTION_DEFAULTS, TILE_CHAIN_DEFAULTS, TILE_TRIGGERS } from './api-tile-interactions.js';
 import { rollChoices, rollField } from './utility-roll-choices.js';
 import { CUE_ANIMATIONS } from './utility-tile-cues.js';
 
 const L = (key) => `${MODULE.ID}.${key}`;
-const TRIGGER_KEYS = ['who', 'reach', 'cue', 'animation', 'solidOnly', 'once'];
-const ROLL_KEYS = ['roll', 'dice', 'dc', 'failUses'];
+const TILE_KEYS = ['cue', 'animation', 'solidOnly'];
+const CHAIN_KEYS = ['name', 'trigger', 'who', 'reach', 'proximity', 'roll', 'dice', 'dc', 'after', 'failUses'];
+const POINTER_TRIGGERS = ['dblclick', 'click', 'hover'];
+const TRIGGER_ICONS = {
+    dblclick: 'fa-solid fa-computer-mouse', click: 'fa-solid fa-arrow-pointer', hover: 'fa-solid fa-hand-pointer',
+    moveOnto: 'fa-solid fa-shoe-prints', moveOff: 'fa-solid fa-person-walking-arrow-right', moveNear: 'fa-solid fa-location-crosshairs'
+};
 
-/** The interaction's own settings, as a model, so they draw and clean like any behaviour's. */
-let _Model = null;
-function interactionModel(source) {
-    _Model ??= class extends foundry.abstract.DataModel {
-        static defineSchema() {
-            const fields = foundry.data.fields;
-            return {
-                who: new fields.StringField({
-                    required: true, blank: false, initial: TILE_INTERACTION_DEFAULTS.who,
-                    choices: { anyone: 'Anyone', players: 'Players', npcs: 'NPCs', gm: 'GM only' },
-                    label: L('tileInteraction-Who-Label'), hint: L('tileInteraction-Who-Hint')
-                }),
-                reach: new fields.NumberField({
-                    required: false, nullable: true, integer: true, min: 1, initial: TILE_INTERACTION_DEFAULTS.reach,
-                    label: L('tileInteraction-Reach-Label'), hint: L('tileInteraction-Reach-Hint')
-                }),
-                cue: new fields.StringField({
-                    required: true, blank: false, initial: TILE_INTERACTION_DEFAULTS.cue,
-                    choices: { hover: 'On hover', always: 'Always', none: 'Never (a secret)' },
-                    label: L('tileInteraction-Cue-Label'), hint: L('tileInteraction-Cue-Hint')
-                }),
-                animation: new fields.StringField({
-                    required: true, blank: false, initial: TILE_INTERACTION_DEFAULTS.animation, choices: CUE_ANIMATIONS,
-                    label: L('tileInteraction-Animation-Label'), hint: L('tileInteraction-Animation-Hint')
-                }),
-                solidOnly: new fields.BooleanField({
-                    initial: TILE_INTERACTION_DEFAULTS.solidOnly,
-                    label: L('tileInteraction-SolidOnly-Label'), hint: L('tileInteraction-SolidOnly-Hint')
-                }),
-                once: new fields.BooleanField({
-                    initial: TILE_INTERACTION_DEFAULTS.once,
-                    label: L('tileInteraction-Once-Label'), hint: L('tileInteraction-Once-Hint')
-                }),
-                roll: rollField(fields, {
-                    required: true, blank: false, initial: TILE_INTERACTION_DEFAULTS.roll,
-                    choices: () => ({ none: { label: 'No roll' }, ...rollChoices() }),
-                    label: L('tileInteraction-Roll-Label'), hint: L('tileInteraction-Roll-Hint')
-                }),
-                dice: new fields.StringField({
-                    required: false, blank: true, initial: '',
-                    label: L('tileInteraction-Dice-Label'), hint: L('tileInteraction-Dice-Hint')
-                }),
-                dc: new fields.NumberField({
-                    required: false, nullable: true, integer: true, min: 1, initial: null,
-                    label: L('tileInteraction-DC-Label'), hint: L('tileInteraction-DC-Hint')
-                }),
-                failUses: new fields.BooleanField({
-                    initial: TILE_INTERACTION_DEFAULTS.failUses,
-                    label: L('tileInteraction-FailUses-Label'), hint: L('tileInteraction-FailUses-Hint')
-                })
-            };
-        }
+// The editor's own fields, as models, so they draw and clean like any behaviour's. Built on first use.
+let _models = null;
+function models() {
+    if (_models) return _models;
+    const fields = foundry.data.fields;
+    const text = (key) => ({ label: L(`tileInteraction-${key}-Label`), hint: L(`tileInteraction-${key}-Hint`) });
+    const choice = (initial, choices, key) => new fields.StringField({ required: true, blank: false, initial, choices, ...text(key) });
+    const flag = (initial, key) => new fields.BooleanField({ initial, ...text(key) });
+    const count = (initial, key, options = {}) => new fields.NumberField({ integer: true, min: 1, initial, ...options, ...text(key) });
+    const line = (key) => new fields.StringField({ required: false, blank: true, initial: '', ...text(key) });
+    const model = (schema) => class extends foundry.abstract.DataModel {
+        static defineSchema() { return schema(); }
     };
-    const picked = Object.fromEntries([...TRIGGER_KEYS, ...ROLL_KEYS].filter((key) => key in source).map((key) => [key, source[key]]));
-    return new _Model(picked, { strict: false });
+
+    _models = {
+        tile: model(() => ({
+            cue: choice(TILE_INTERACTION_DEFAULTS.cue, { hover: 'On hover', always: 'Always', none: 'Never (a secret)' }, 'Cue'),
+            animation: choice(TILE_INTERACTION_DEFAULTS.animation, CUE_ANIMATIONS, 'Animation'),
+            solidOnly: flag(TILE_INTERACTION_DEFAULTS.solidOnly, 'SolidOnly')
+        })),
+        chain: model(() => ({
+            name: line('Name'),
+            trigger: choice(TILE_CHAIN_DEFAULTS.trigger, TILE_TRIGGERS, 'Trigger'),
+            who: choice(TILE_CHAIN_DEFAULTS.who, { anyone: 'Anyone', players: 'Players', npcs: 'NPCs', gm: 'GM only' }, 'Who'),
+            reach: count(TILE_CHAIN_DEFAULTS.reach, 'Reach', { required: false, nullable: true }),
+            proximity: count(TILE_CHAIN_DEFAULTS.proximity, 'Proximity', { required: true, nullable: false }),
+            roll: rollField(fields, {
+                required: true, blank: false, initial: TILE_CHAIN_DEFAULTS.roll,
+                choices: () => ({ none: { label: 'No roll' }, ...rollChoices() }),
+                ...text('Roll')
+            }),
+            dice: line('Dice'),
+            dc: count(null, 'DC', { required: false, nullable: true }),
+            after: choice(TILE_CHAIN_DEFAULTS.after, { again: 'It can happen again', chain: 'This trigger stops', tile: 'The whole tile stops' }, 'After'),
+            failUses: flag(TILE_CHAIN_DEFAULTS.failUses, 'FailUses')
+        }))
+    };
+    return _models;
+}
+
+/** One of the editor's models holding what `source` says, for the keys it has. */
+function read(kind, keys, source) {
+    const picked = Object.fromEntries(keys.filter((key) => key in source).map((key) => [key, source[key]]));
+    return new (models()[kind])(picked, { strict: false });
 }
 
 /** Which outcome runs a behaviour, if any. It is the interaction's, not the behaviour's own settings. */
@@ -79,6 +74,9 @@ const whenField = () => new foundry.data.fields.StringField({
     choices: { success: 'On success', failure: 'On failure', always: 'Always', never: 'Never (Disabled)' },
     label: L('tileInteraction-When-Label'), hint: L('tileInteraction-When-Hint')
 });
+
+const newChain = () => ({ ...TILE_CHAIN_DEFAULTS, id: foundry.utils.randomID(), behaviors: [] });
+const tabLabel = (chain) => chain.name || TILE_TRIGGERS[chain.trigger] || 'Trigger';
 
 const say = (subtitle) => ToastManager.show({ title: 'Tile interactions', subtitle, icon: 'fa-solid fa-hand-pointer', duration: 5 });
 
@@ -142,8 +140,13 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
     };
 
     static ACTION_HANDLERS = {
+        'tile-tab': (_event, target, win) => win?._select(target.dataset.value),
+        'tile-tab-add': (_event, _target, win) => win?._addChain(),
+        'tile-tab-delete': (_event, _target, win) => win?._deleteChain(),
         'tile-behavior-add': (_event, _target, win) => win?._add(),
         'tile-behavior-remove': (_event, target, win) => win?._remove(target.dataset.id),
+        'tile-behavior-up': (_event, target, win) => win?._move(target.dataset.id, -1),
+        'tile-behavior-down': (_event, target, win) => win?._move(target.dataset.id, 1),
         'tile-interaction-reset': (_event, _target, win) => win?._reset(),
         'tile-interaction-disable': (_event, _target, win) => win?._toggleDisabled(),
         'tile-interaction-save': (_event, _target, win) => win?._save()
@@ -152,27 +155,43 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
     constructor(tile, options = {}) {
         super({ id: `blacksmith-tile-interaction-${tile.id}`, ...options });
         this.tile = tile;
-        this.draft = TileInteractionsAPI.get(tile) ?? { ...TILE_INTERACTION_DEFAULTS, behaviors: [] };
+        this.draft = TileInteractionsAPI.get(tile) ?? { ...TILE_INTERACTION_DEFAULTS, chains: [newChain()] };
+        this.activeId = this.draft.chains[0].id;
+    }
+
+    get chain() {
+        return this.draft.chains.find((chain) => chain.id === this.activeId) ?? this.draft.chains[0];
     }
 
     async getData() {
         const esc = foundry.utils.escapeHTML;
         const types = TileInteractionsAPI.getBehaviorTypes();
+        const active = this.chain;
         const section = (icon, title, body, extra = '') => `
             <div class="blacksmith-window-section">
                 <div class="blacksmith-window-section-header"><i class="${esc(icon)}"></i><span>${esc(title)}</span>${extra}</div>
                 ${body}
             </div>`;
-        const behaviors = this.draft.behaviors.map((behavior) => {
+        const control = (action, id, icon, label, disabled = false) => `<button type="button" class="blacksmith-window-btn-secondary" data-action="${action}" data-id="${esc(id)}" data-tooltip="${label}" aria-label="${label}"${disabled ? ' disabled' : ''}><i class="${icon}"></i></button>`;
+
+        const tabs = this.draft.chains.map((chain) => `
+            <button type="button" class="blacksmith-tab${chain === active ? ' is-active' : ''}" data-action="tile-tab" data-value="${esc(chain.id)}">
+                <i class="${TRIGGER_ICONS[chain.trigger] ?? 'fa-solid fa-bolt'}"></i><span>${esc(tabLabel(chain))}</span>${chain.used ? '<i class="fa-solid fa-check" data-tooltip="Used"></i>' : ''}
+            </button>`).join('');
+
+        const behaviors = active.behaviors.map((behavior, index) => {
             const type = types.find((entry) => entry.type === behavior.type);
-            const remove = `<button type="button" class="blacksmith-window-btn-secondary blacksmith-tile-interaction-remove" data-action="tile-behavior-remove" data-id="${esc(behavior.id)}" data-tooltip="Remove this behavior" aria-label="Remove this behavior"><i class="fa-solid fa-trash"></i></button>`;
+            const controls = `<span class="blacksmith-tile-interaction-controls">${
+                control('tile-behavior-up', behavior.id, 'fa-solid fa-arrow-up', 'Move earlier', index === 0)}${
+                control('tile-behavior-down', behavior.id, 'fa-solid fa-arrow-down', 'Move later', index === active.behaviors.length - 1)}${
+                control('tile-behavior-remove', behavior.id, 'fa-solid fa-trash', 'Remove this behavior')}</span>`;
             return section(
                 type?.icon ?? 'fa-solid fa-circle-question',
-                type?.label ?? behavior.type,
+                `Then ${index + 1}: ${type?.label ?? behavior.type}`,
                 type
                     ? `<div data-slot="behavior" data-id="${esc(behavior.id)}"></div>`
                     : '<p>The module that provides this behavior is not active. Its settings are kept.</p>',
-                remove
+                controls
             );
         }).join('');
         const add = `
@@ -181,6 +200,7 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
                 <button type="button" class="blacksmith-window-btn-secondary" data-action="tile-behavior-add"><i class="fa-solid fa-plus"></i> Add</button>
             </div>`;
 
+        const used = this.draft.used || this.draft.chains.some((chain) => chain.used);
         return {
             appId: this.id,
             showOptionBar: false,
@@ -188,15 +208,24 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
             headerIcon: 'fa-solid fa-hand-pointer',
             windowTitle: 'Tile Interactions',
             subtitle: this.draft.disabled ? 'Disabled. Nobody can use it.'
-                : this.draft.once && this.draft.used ? 'Used. Reset it to use it again.' : 'What happens when this tile is double-clicked',
+                : used ? 'Used. Reset it to start over.' : 'When this happens, do that',
             showTools: false,
             showActionBar: true,
             bodyContent: `
                 <form class="standard-form blacksmith-tile-interaction-form" autocomplete="off" onsubmit="return false">
-                    ${section('fa-solid fa-hand-pointer', 'Trigger', '<div data-slot="trigger"></div>')}
-                    ${section('fa-solid fa-dice-d20', 'Roll', '<div data-slot="roll"></div>')}
+                    ${section('fa-solid fa-image', 'The tile', '<div data-slot="tile"></div>')}
+                    <nav class="blacksmith-tabs blacksmith-tile-interaction-tabs">
+                        ${tabs}
+                        <button type="button" class="blacksmith-tab" data-action="tile-tab-add" data-tooltip="Add a trigger" aria-label="Add a trigger"><i class="fa-solid fa-plus"></i></button>
+                    </nav>
+                    ${section('fa-solid fa-bolt', 'When', '<div data-slot="when"></div>')}
+                    ${section('fa-solid fa-dice-d20', 'Check', '<div data-slot="check"></div>')}
                     ${behaviors}
-                    ${section('fa-solid fa-plus', 'Add a behavior', add)}
+                    ${section('fa-solid fa-plus', active.behaviors.length ? 'Then also' : 'Then', add)}
+                    ${section('fa-solid fa-flag-checkered', 'Afterwards', '<div data-slot="after"></div>')}
+                    <div class="blacksmith-tile-interaction-delete">
+                        <button type="button" class="blacksmith-window-btn-secondary" data-action="tile-tab-delete"><i class="fa-solid fa-trash"></i> Delete this trigger</button>
+                    </div>
                 </form>`,
             actionBarLeft: `<button type="button" class="blacksmith-window-btn-secondary" data-action="tile-interaction-reset"><i class="fa-solid fa-rotate-left"></i> Reset</button>
                 <button type="button" class="blacksmith-window-btn-secondary" data-action="tile-interaction-disable"><i class="fa-solid ${this.draft.disabled ? 'fa-circle-check' : 'fa-ban'}"></i> ${this.draft.disabled ? 'Enable' : 'Disable'}</button>`,
@@ -208,50 +237,109 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
     async _onRender(context, options) {
         await super._onRender?.(context, options);
         const root = this.element;
+        const chain = this.chain;
         const fill = (slot, model, keys, prefix) => {
             for (const key of keys) {
                 slot?.append(model.schema.fields[key].toFormGroup({ localize: true }, { name: `${prefix}${key}`, value: model._source[key] }));
             }
         };
-        const main = interactionModel(this.draft);
-        fill(root.querySelector('[data-slot="trigger"]'), main, TRIGGER_KEYS, 'main.');
-        fill(root.querySelector('[data-slot="roll"]'), main, ROLL_KEYS, 'main.');
-        for (const behavior of this.draft.behaviors) {
-            const model = TileInteractionsRegistry.settings(behavior.type, behavior.settings);
-            if (!model) continue;
-            const slot = root.querySelector(`[data-slot="behavior"][data-id="${behavior.id}"]`);
-            slot?.append(whenField().toFormGroup({ localize: true }, { name: `when.${behavior.id}`, value: behavior.when }));
-            fill(slot, model, Object.keys(model.schema.fields), `behaviors.${behavior.id}.`);
+        const slot = (name) => root.querySelector(`[data-slot="${name}"]`);
+
+        fill(slot('tile'), read('tile', TILE_KEYS, this.draft), TILE_KEYS, 'main.');
+
+        // Only the fields this trigger and roll use are shown. The others keep their values.
+        const model = read('chain', CHAIN_KEYS, chain);
+        const distance = POINTER_TRIGGERS.includes(chain.trigger) ? ['reach'] : chain.trigger === 'moveNear' ? ['proximity'] : [];
+        fill(slot('when'), model, ['name', 'trigger', 'who', ...distance], 'chain.');
+        fill(slot('check'), model, ['roll', ...(chain.roll === 'dice' ? ['dice'] : []), ...(chain.roll !== 'none' ? ['dc'] : [])], 'chain.');
+        fill(slot('after'), model, ['after', ...(chain.roll !== 'none' && chain.after !== 'again' ? ['failUses'] : [])], 'chain.');
+
+        for (const behavior of chain.behaviors) {
+            const settings = TileInteractionsRegistry.settings(behavior.type, behavior.settings);
+            if (!settings) continue;
+            const target = root.querySelector(`[data-slot="behavior"][data-id="${behavior.id}"]`);
+            target?.append(whenField().toFormGroup({ localize: true }, { name: `when.${behavior.id}`, value: behavior.when }));
+            fill(target, settings, Object.keys(settings.schema.fields), `behaviors.${behavior.id}.`);
         }
+
+        // The form is new on every render, so this cannot pile up.
+        root.querySelector('form')?.addEventListener('change', (event) => {
+            const name = event.target.name;
+            if (['chain.trigger', 'chain.roll', 'chain.after'].includes(name)) {
+                this._collect();
+                this.render();
+            } else if (name === 'chain.name') {
+                const label = root.querySelector(`[data-action="tile-tab"][data-value="${chain.id}"] span`);
+                if (label) label.textContent = event.target.value || TILE_TRIGGERS[chain.trigger];
+            }
+        });
     }
 
-    /** Take what is typed into the draft, so adding or removing a behaviour does not lose it. */
+    /** Take what is typed into the draft, so changing tab or behaviours does not lose it. */
     _collect() {
         const form = this.element?.querySelector('form');
         if (!form) return;
         const Extended = foundry.applications.ux.FormDataExtended;
         const data = foundry.utils.expandObject(new Extended(form).object);
-        Object.assign(this.draft, interactionModel(data.main ?? {}).toObject());
-        for (const behavior of this.draft.behaviors) {
+        const chain = this.chain;
+        Object.assign(this.draft, read('tile', TILE_KEYS, { ...this.draft, ...data.main }).toObject());
+        Object.assign(chain, read('chain', CHAIN_KEYS, { ...chain, ...data.chain }).toObject());
+        for (const behavior of chain.behaviors) {
             behavior.when = data.when?.[behavior.id] ?? behavior.when;
             const typed = data.behaviors?.[behavior.id];
-            const model = typed ? TileInteractionsRegistry.settings(behavior.type, typed) : null;
-            if (model) behavior.settings = model.toObject();
+            const settings = typed ? TileInteractionsRegistry.settings(behavior.type, typed) : null;
+            if (settings) behavior.settings = settings.toObject();
         }
+    }
+
+    /** Make a change to the draft, keeping what is typed. */
+    _change(change) {
+        this._collect();
+        change();
+        return this.render();
+    }
+
+    _select(id) {
+        return this._change(() => { this.activeId = id; });
+    }
+
+    _addChain() {
+        return this._change(() => {
+            const chain = newChain();
+            this.draft.chains.push(chain);
+            this.activeId = chain.id;
+        });
+    }
+
+    /** Deleting the only one leaves an empty one: saved with nothing in it, the interaction is removed. */
+    _deleteChain() {
+        return this._change(() => {
+            const index = this.draft.chains.indexOf(this.chain);
+            this.draft.chains.splice(index, 1);
+            if (!this.draft.chains.length) this.draft.chains.push(newChain());
+            this.activeId = this.draft.chains[Math.max(0, index - 1)].id;
+        });
     }
 
     _add() {
         const type = this.element?.querySelector('[name="addType"]')?.value;
         if (!type) return;
-        this._collect();
-        this.draft.behaviors.push({ id: foundry.utils.randomID(), type, when: 'success', settings: {}, state: {} });
-        return this.render();
+        return this._change(() => this.chain.behaviors.push({ id: foundry.utils.randomID(), type, when: 'success', settings: {}, state: {} }));
+    }
+
+    _move(id, by) {
+        return this._change(() => {
+            const list = this.chain.behaviors;
+            const from = list.findIndex((behavior) => behavior.id === id);
+            const to = from + by;
+            if (from >= 0 && to >= 0 && to < list.length) [list[from], list[to]] = [list[to], list[from]];
+        });
     }
 
     _remove(id) {
-        this._collect();
-        this.draft.behaviors = this.draft.behaviors.filter((behavior) => behavior.id !== id);
-        return this.render();
+        return this._change(() => {
+            this.chain.behaviors = this.chain.behaviors.filter((behavior) => behavior.id !== id);
+        });
     }
 
     async _reset() {
@@ -259,7 +347,10 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
         await resetTileInteraction(this.tile);
         this.draft.used = false;
         this.draft.disabled = false;
-        for (const behavior of this.draft.behaviors) behavior.state = {};
+        for (const chain of this.draft.chains) {
+            chain.used = false;
+            for (const behavior of chain.behaviors) behavior.state = {};
+        }
         return this.render();
     }
 
@@ -277,11 +368,15 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
         const current = TileInteractionsAPI.get(this.tile);
         this.draft.used = !!current?.used;
         this.draft.disabled = !!current?.disabled;
-        for (const behavior of this.draft.behaviors) {
-            behavior.state = current?.behaviors.find((entry) => entry.id === behavior.id)?.state ?? {};
+        for (const chain of this.draft.chains) {
+            const saved = current?.chains.find((entry) => entry.id === chain.id);
+            chain.used = !!saved?.used;
+            for (const behavior of chain.behaviors) {
+                behavior.state = saved?.behaviors.find((entry) => entry.id === behavior.id)?.state ?? {};
+            }
         }
         await TileInteractionsAPI.set(this.tile, this.draft);
-        say(this.draft.behaviors.length ? 'Saved.' : 'Removed: it has no behaviors.');
+        say(this.draft.chains.some((chain) => chain.behaviors.length) ? 'Saved.' : 'Removed: it has no behaviors.');
         return this.close();
     }
 }

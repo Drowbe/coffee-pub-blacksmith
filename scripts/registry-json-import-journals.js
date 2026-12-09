@@ -782,6 +782,7 @@ export function applyAreaJournalGeography(prompt, options = {}) {
         { placeholder: '[ADD-REGION-HERE]', value: geography.region ?? context.region },
         { placeholder: '[ADD-SITE-HERE]', value: geography.site ?? context.site },
         { placeholder: '[ADD-AREA-HERE]', value: geography.area ?? context.area },
+        { placeholder: '[ADD-SCENE-TITLE-HERE]', value: geography.scenetitle, allowEmpty: true },
         { placeholder: '[ADD-LOCATION-PATH-HERE]', value: buildLocationPathHint(geography) },
         { placeholder: '[ADD-NARRATIVE-IMAGE-PATH-HERE]', value: narrativeImage, allowEmpty: true },
         { placeholder: '[ADD-CHARACTER-IMAGE-PATH-HERE]', value: characterImage, allowEmpty: true },

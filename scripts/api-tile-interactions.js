@@ -21,31 +21,55 @@ const NAME = /^[a-z][a-zA-Z0-9]*$/;
 /** type -> { moduleId, label, icon, fields, run, reset, tidy, Model } */
 const _types = new Map();
 
-/** A record's values where it states none. `reach: null` means from anywhere on the scene. */
+/** What can set a tile off. */
+export const TILE_TRIGGERS = Object.freeze({
+    dblclick: 'Double-click', click: 'Single click', hover: 'Hover',
+    moveOnto: 'Move onto', moveOff: 'Move off', moveNear: 'Move near'
+});
+
+/** A record's values where it states none: how the tile looks, and whether it is spent or switched off. */
 export const TILE_INTERACTION_DEFAULTS = Object.freeze({
-    who: 'anyone', reach: 1, cue: 'hover', animation: 'pulse', solidOnly: true, roll: 'none', dice: '', dc: null, failUses: false, once: true, used: false, disabled: false
+    cue: 'hover', animation: 'pulse', solidOnly: true, used: false, disabled: false
+});
+
+/**
+ * A chain's values where it states none: one trigger, what it asks and does, and what that leaves behind.
+ * `reach: null` means from anywhere on the scene. `after` is 'again', 'chain' or 'tile'.
+ */
+export const TILE_CHAIN_DEFAULTS = Object.freeze({
+    name: '', trigger: 'dblclick', who: 'anyone', reach: 1, proximity: 2,
+    roll: 'none', dice: '', dc: null, after: 'chain', failUses: false, used: false
 });
 
 function normalize(data) {
     return {
         ...TILE_INTERACTION_DEFAULTS,
         ...data,
-        behaviors: (data?.behaviors ?? []).map((behavior) => ({
-            id: behavior.id || foundry.utils.randomID(),
-            type: behavior.type,
-            when: behavior.when || 'success',
-            settings: behavior.settings ?? {},
-            state: behavior.state ?? {}
+        chains: (data?.chains ?? []).map((chain) => ({
+            ...TILE_CHAIN_DEFAULTS,
+            ...chain,
+            id: chain.id || foundry.utils.randomID(),
+            behaviors: (chain.behaviors ?? []).map((behavior) => ({
+                id: behavior.id || foundry.utils.randomID(),
+                type: behavior.type,
+                when: behavior.when || 'success',
+                settings: behavior.settings ?? {},
+                state: behavior.state ?? {}
+            }))
         }))
     };
 }
 
+const hasBehaviors = (data) => !!data?.chains?.some((chain) => chain.behaviors?.length);
+
 /** Let each behaviour adjust its settings to the tile they are about to be saved on. */
 function tidied(tile, record) {
-    record.behaviors = record.behaviors.map((behavior) => {
-        const tidy = _types.get(behavior.type)?.tidy;
-        return tidy ? { ...behavior, settings: tidy(behavior.settings, tile) } : behavior;
-    });
+    for (const chain of record.chains) {
+        chain.behaviors = chain.behaviors.map((behavior) => {
+            const tidy = _types.get(behavior.type)?.tidy;
+            return tidy ? { ...behavior, settings: tidy(behavior.settings, tile) } : behavior;
+        });
+    }
     return record;
 }
 
@@ -116,17 +140,18 @@ export const TileInteractionsAPI = {
     /** A tile's interaction, as a copy, or null when it has none. */
     get(tile) {
         const stored = tile?.getFlag?.(MODULE.ID, FLAG);
-        return stored?.behaviors?.length ? normalize(foundry.utils.deepClone(stored)) : null;
+        return hasBehaviors(stored) ? normalize(foundry.utils.deepClone(stored)) : null;
     },
 
     /**
-     * Write a tile's interaction. One with no behaviours removes it. GM only.
+     * Write a tile's interaction. One with no behaviours in any chain removes it. GM only.
      * @param {TileDocument} tile
-     * @param {object|null} data - `{ who, reach, cue, animation, solidOnly, roll, dice, dc, failUses, once, used, disabled, behaviors: [{ type, when, settings }] }`
+     * @param {object|null} data - `{ cue, animation, solidOnly, used, disabled, chains: [{ name, trigger, who, reach,
+     *   proximity, roll, dice, dc, after, failUses, used, behaviors: [{ type, when, settings }] }] }`
      */
     async set(tile, data) {
         if (!game.user?.isGM) throw new Error('tileInteractions: only a GM can change a tile');
-        if (!data?.behaviors?.length) return tile.unsetFlag(MODULE.ID, FLAG);
+        if (!hasBehaviors(data)) return tile.unsetFlag(MODULE.ID, FLAG);
         return tile.setFlag(MODULE.ID, FLAG, tidied(tile, normalize(data)));
     },
 
@@ -139,8 +164,9 @@ export const TileInteractionsAPI = {
         const data = this.get(tile);
         if (!data) return { reenabled: false, restored: 0 };
 
+        const reenabled = data.used || data.disabled || data.chains.some((chain) => chain.used);
         let restored = 0;
-        for (const behavior of data.behaviors) {
+        for (const behavior of data.chains.flatMap((chain) => chain.behaviors)) {
             const entry = _types.get(behavior.type);
             // A behaviour whose module is off keeps its state, to be put back when it returns.
             if (!entry) continue;
@@ -150,9 +176,9 @@ export const TileInteractionsAPI = {
             }
             behavior.state = {};
         }
-        const reenabled = data.used || data.disabled;
         data.used = false;
         data.disabled = false;
+        for (const chain of data.chains) chain.used = false;
         await this.set(tile, data);
         return { reenabled, restored };
     }

@@ -142,14 +142,16 @@ Campaign defaults (replaced on copy when set):
 - REGION: "[ADD-REGION-HERE]"
 - SITE: "[ADD-SITE-HERE]"
 - AREA: "[ADD-AREA-HERE]"
+- SCENETITLE: "[ADD-SCENE-TITLE-HERE]"
 - DEFAULT NARRATIVE CARD IMAGE: "[ADD-NARRATIVE-IMAGE-PATH-HERE]"
 - DEFAULT CHARACTER CARD IMAGE: "[ADD-CHARACTER-IMAGE-PATH-HERE]"
 
+When SCENETITLE is non-empty, use it exactly as scenetitle (in a batch, on the one scene it names). When it is empty, write one.
 When DEFAULT NARRATIVE CARD IMAGE is non-empty, set blocks.area.narrativecard.image to that exact path (not "").
 When DEFAULT CHARACTER CARD IMAGE is non-empty, set blocks.conversations[].narrativecard.image to that path for each key NPC (keycharacter: true).
 When a default image path is empty, leave image as "" on that card type.
 
-breadcrumb: realm > region > site > area (envelope `area` is the clean leaf -- do NOT append blocks.area.title on top of it, and never use scenetitle's ordering prefix; omit empty levels; must match envelope and LOCATION PATH)
+breadcrumb: realm > region > site > area (envelope `area` is the clean leaf -- do NOT append blocks.area.title on top of it, and never use scenetitle's ordering prefix; omit empty levels; must match that scene's envelope, which follows LOCATION PATH unless a scene in a batch sets its own area)
 
 
 --------------------------------

@@ -2,7 +2,7 @@
 
 **Audience:** module authors who want something to happen when a player uses an object on the map.
 
-A GM gives a tile an interaction; a player double-clicks the tile. Blacksmith handles the click, the reach, the cue, an optional roll, the editor and the storage. A module adds the part that is its own: a behaviour.
+A GM gives a tile an interaction; a player uses the tile or walks onto it. Blacksmith handles the triggers, the reach, the cue, an optional roll, the editor and the storage. A module adds the part that is its own: a behaviour.
 
 Access it at `game.modules.get('coffee-pub-blacksmith').api.tileInteractions`.
 
@@ -56,7 +56,8 @@ Returns the type. Throws a `TypeError` on a bad spec and an `Error` for a type a
 |---|---|
 | `tile` | The TileDocument used. Its scene may not be the one the GM is viewing |
 | `token`, `actor` | Who used it |
-| `user` | The player who double-clicked |
+| `user` | The player who clicked, or who moved the token |
+| `event` | What set it off: `'dblclick'`, `'click'`, `'hover'`, `'moveOnto'`, `'moveOff'` or `'moveNear'` |
 | `settings` | This behaviour's settings, as a data model of your `fields` |
 | `state` | A plain object kept with this behaviour on the tile. Change it in `run`, read it in `reset` |
 | `outcome` | `'success'` or `'failure'`. With no roll it is `'success'` |
@@ -64,7 +65,9 @@ Returns the type. Throws a `TypeError` on a bad spec and an `Error` for a type a
 | `values` | The wildcards: `character`, `player`, `tile`, `items`, `roll`, `dc`, and any added by earlier behaviours |
 | `notifyGM(message)` | Report a setup problem to the GMs |
 
-Each behaviour on a tile says when it runs (`when`): `'success'`, `'failure'`, `'always'` or `'never'`, which disables it. A tile whose behaviours are all `'never'` shows no cue and cannot be used. Those that are due run in the order the GM added them. Return `false` to stop the ones after yours; if nothing ran before it, a successful use does not use the tile up. A thrown error is logged and stops the chain.
+A tile holds **chains**: each is one trigger, who it is for, an optional roll, the behaviours it runs and what happens afterwards. The editor shows each as a tab. Chains that answer the same trigger run one after another in tab order.
+
+Each behaviour in a chain says when it runs (`when`): `'success'`, `'failure'`, `'always'` or `'never'`, which disables it. A chain whose behaviours are all `'never'` does nothing. Those that are due run in the order the GM put them. Return `false` to stop the ones after yours; if nothing ran before it, a success spends nothing. A thrown error is logged and stops the chain.
 
 What `run` may return:
 
@@ -82,23 +85,28 @@ Blacksmith says nothing of its own about a use. A GM who wants the player told a
 |---|---|
 | `getBehaviorTypes()` | Every registered behaviour: `{ type, moduleId, label, icon }` |
 | `get(tile)` | A copy of the tile's interaction, or null |
-| `set(tile, data)` | Write it. No behaviours removes it. GM only |
+| `set(tile, data)` | Write it. No behaviours in any chain removes it. GM only |
 | `reset(tile)` | Make it unused and enabled, and restore what its behaviours changed. Returns `{ reenabled, restored }`. GM only |
 
 ```javascript
 await api.tileInteractions.set(tile, {
-  who: 'anyone',     // 'anyone', 'players' (a token a player owns), 'npcs' (one no player owns) or 'gm'
-  reach: 1,          // squares; null for anywhere on the scene
-  cue: 'hover',      // when the cue shows: 'hover', 'always' or 'none'
+  cue: 'hover',       // when the cue shows: 'hover', 'always' or 'none'
   animation: 'pulse', // 'pulse', 'glint', 'outline' or 'sparkles'
-  solidOnly: true,   // false: anywhere in the tile's rectangle, not only its visible art
-  roll: 'none',      // or 'skill:prc', 'save:dex', 'ability:str', 'dice', 'quick:<id>'
-  dice: '',
-  dc: null,
-  failUses: false,   // with once, true makes a failed roll use the tile up
-  once: true,
-  disabled: false,   // true: nobody can use it until it is enabled or reset
-  behaviors: [{ type: 'coffee-pub-blacksmith.gatherItems', when: 'success', settings: { items: [item.uuid], quantity: 1 } }]
+  solidOnly: true,    // false: anywhere in the tile's rectangle, not only its visible art
+  disabled: false,    // true: nobody can use it until it is enabled or reset
+  chains: [{
+    name: '',            // the tab's name; empty uses the trigger's
+    trigger: 'moveOnto', // 'dblclick', 'click', 'hover', 'moveOnto', 'moveOff' or 'moveNear'
+    who: 'players',      // 'anyone', 'players' (a token a player owns), 'npcs' (one no player owns) or 'gm'
+    reach: 1,            // clicks and hover: squares; null for anywhere on the scene
+    proximity: 2,        // 'moveNear': squares
+    roll: 'skill:prc',   // or 'none', 'save:dex', 'ability:str', 'dice', 'quick:<id>'
+    dice: '',
+    dc: 12,
+    after: 'chain',      // 'again', 'chain' (this one stops) or 'tile' (the whole tile stops)
+    failUses: false,     // true: `after` applies to a failed roll too
+    behaviors: [{ type: 'coffee-pub-blacksmith.gatherItems', when: 'success', settings: { items: [item.uuid], quantity: 1 } }]
+  }]
 });
 ```
 
