@@ -169,6 +169,13 @@ function onTokenMoved(token, movement, _operation, user) {
     }
 }
 
+/** Wildcards a behaviour cannot overwrite. Any other it hands back is added to what is there. */
+const FIXED_VALUES = ['character', 'player', 'tile', 'roll', 'dc'];
+
+/** Replace `{name}` with its value. One that is not a wildcard stays as typed. */
+const fillWith = (values) => (text) => String(text ?? '')
+    .replace(/\{(\w+)\}/g, (typed, name) => Object.hasOwn(values, name) ? values[name] : typed);
+
 const _queue = new Map();
 
 /** One run at a time on a tile, in the order asked, so each sees what the last one did. */

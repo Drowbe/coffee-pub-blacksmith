@@ -18,6 +18,9 @@
   Window JS state drives which tab has .is-active.
   Body content swaps based on the active tab — no hidden panels,
   just re-render with the correct tab ID in context.
+
+  Attached variant, where the tabs sit in the middle of a body and must show what they own:
+  add .is-attached to the nav and follow it directly with <div class="blacksmith-tab-panel">.
 */
 
 .blacksmith-tabs {
@@ -81,4 +84,45 @@
 .blacksmith-tab:disabled {
     opacity: 0.4;
     cursor: not-allowed;
+}
+
+/* ===== ATTACHED: folder tabs joined to the panel they control ===== */
+
+.blacksmith-tabs.is-attached {
+    align-items: flex-end;
+    padding: 0 8px;
+}
+
+.blacksmith-tabs.is-attached .blacksmith-tab {
+    flex: 0 0 auto;
+    width: auto;
+    margin: 0;
+    padding: 8px 14px;
+    border-bottom: 0;
+    border-radius: var(--blacksmith-radius-md, 4px) var(--blacksmith-radius-md, 4px) 0 0;
+}
+
+.blacksmith-tabs.is-attached .blacksmith-tab.is-active {
+    background: var(--blacksmith-window-accent-color, #ac9f81);
+    color: #1c1a16;
+    color: color-mix(in srgb, var(--blacksmith-window-accent-color, #ac9f81) 18%, #000);
+}
+
+/* A way to remove the tab it sits on. Its own data-action, so the click is not a selection. */
+.blacksmith-tab-close {
+    display: inline-flex;
+    margin-left: 4px;
+    padding: 0 3px;
+    border-radius: var(--blacksmith-radius-md, 4px);
+}
+
+.blacksmith-tab-close:hover {
+    background: rgba(0, 0, 0, 0.25);
+}
+
+.blacksmith-tab-panel {
+    padding: 12px;
+    border: 1px solid var(--blacksmith-window-accent-color, #ac9f81);
+    border-top-width: 3px;
+    border-radius: var(--blacksmith-radius-md, 4px);
 }

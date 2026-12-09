@@ -12,19 +12,10 @@ form.blacksmith-tile-interaction-form {
     gap: 8px;
 }
 
-/* The sections space themselves; the tab row and the delete button need the same room. */
-.blacksmith-tile-interaction-tabs {
-    margin-bottom: 12px;
-}
-
-.blacksmith-tile-interaction-delete {
-    display: flex;
-    justify-content: flex-end;
-    margin-top: 12px;
-}
-
-.blacksmith-tile-interaction-delete button {
-    width: auto;
+/* An empty panel's one line. */
+.blacksmith-tile-interaction-empty {
+    margin: 0;
+    text-align: center;
 }
 
 .blacksmith-tile-interaction-controls {

@@ -12,6 +12,8 @@ import { ToastManager } from './api-toast.js';
 import { TileInteractionsAPI, TileInteractionsRegistry, TILE_INTERACTION_DEFAULTS, TILE_CHAIN_DEFAULTS, TILE_TRIGGERS } from './api-tile-interactions.js';
 import { rollChoices, rollField } from './utility-roll-choices.js';
 import { CUE_ANIMATIONS } from './utility-tile-cues.js';
+import { UIContextMenu } from './ui-context-menu.js';
+import { DialogAPI } from './api-dialog.js';
 
 const L = (key) => `${MODULE.ID}.${key}`;
 const TILE_KEYS = ['cue', 'animation', 'solidOnly'];
@@ -75,8 +77,15 @@ const whenField = () => new foundry.data.fields.StringField({
     label: L('tileInteraction-When-Label'), hint: L('tileInteraction-When-Hint')
 });
 
-const newChain = () => ({ ...TILE_CHAIN_DEFAULTS, id: foundry.utils.randomID(), behaviors: [] });
-const tabLabel = (chain) => chain.name || TILE_TRIGGERS[chain.trigger] || 'Trigger';
+const newChain = (trigger) => ({ ...TILE_CHAIN_DEFAULTS, trigger, id: foundry.utils.randomID(), behaviors: [] });
+
+/** A tab's name: its own, else its trigger's, numbered when an earlier unnamed tab has the same one. */
+function tabLabel(chain, chains) {
+    if (chain.name) return chain.name;
+    const label = TILE_TRIGGERS[chain.trigger] ?? 'Trigger';
+    const earlier = chains.slice(0, chains.indexOf(chain)).filter((entry) => !entry.name && entry.trigger === chain.trigger).length;
+    return earlier ? `${label} ${earlier + 1}` : label;
+}
 
 const say = (subtitle) => ToastManager.show({ title: 'Tile interactions', subtitle, icon: 'fa-solid fa-hand-pointer', duration: 5 });
 
@@ -141,7 +150,7 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
 
     static ACTION_HANDLERS = {
         'tile-tab': (_event, target, win) => win?._select(target.dataset.value),
-        'tile-tab-add': (_event, _target, win) => win?._addChain(),
+        'tile-tab-add': (event, _target, win) => win?._chooseTrigger(event),
         'tile-tab-delete': (_event, _target, win) => win?._deleteChain(),
         'tile-behavior-add': (_event, _target, win) => win?._add(),
         'tile-behavior-remove': (_event, target, win) => win?._remove(target.dataset.id),
@@ -155,12 +164,12 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
     constructor(tile, options = {}) {
         super({ id: `blacksmith-tile-interaction-${tile.id}`, ...options });
         this.tile = tile;
-        this.draft = TileInteractionsAPI.get(tile) ?? { ...TILE_INTERACTION_DEFAULTS, chains: [newChain()] };
-        this.activeId = this.draft.chains[0].id;
+        this.draft = TileInteractionsAPI.get(tile) ?? { ...TILE_INTERACTION_DEFAULTS, chains: [] };
+        this.activeId = this.draft.chains[0]?.id ?? null;
     }
 
     get chain() {
-        return this.draft.chains.find((chain) => chain.id === this.activeId) ?? this.draft.chains[0];
+        return this.draft.chains.find((chain) => chain.id === this.activeId) ?? this.draft.chains[0] ?? null;
     }
 
     async getData() {
@@ -176,10 +185,10 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
 
         const tabs = this.draft.chains.map((chain) => `
             <button type="button" class="blacksmith-tab${chain === active ? ' is-active' : ''}" data-action="tile-tab" data-value="${esc(chain.id)}">
-                <i class="${TRIGGER_ICONS[chain.trigger] ?? 'fa-solid fa-bolt'}"></i><span>${esc(tabLabel(chain))}</span>${chain.used ? '<i class="fa-solid fa-check" data-tooltip="Used"></i>' : ''}
+                <i class="${TRIGGER_ICONS[chain.trigger] ?? 'fa-solid fa-bolt'}"></i><span>${esc(tabLabel(chain, this.draft.chains))}</span>${chain.used ? '<i class="fa-solid fa-check" data-tooltip="Used"></i>' : ''}${chain === active ? '<span class="blacksmith-tab-close" data-action="tile-tab-delete" data-tooltip="Delete this trigger" aria-label="Delete this trigger"><i class="fa-solid fa-xmark"></i></span>' : ''}
             </button>`).join('');
 
-        const behaviors = active.behaviors.map((behavior, index) => {
+        const behaviors = (active?.behaviors ?? []).map((behavior, index) => {
             const type = types.find((entry) => entry.type === behavior.type);
             const controls = `<span class="blacksmith-tile-interaction-controls">${
                 control('tile-behavior-up', behavior.id, 'fa-solid fa-arrow-up', 'Move earlier', index === 0)}${
@@ -200,6 +209,14 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
                 <button type="button" class="blacksmith-window-btn-secondary" data-action="tile-behavior-add"><i class="fa-solid fa-plus"></i> Add</button>
             </div>`;
 
+        const panel = active ? `
+            ${section('fa-solid fa-bolt', 'When', '<div data-slot="when"></div>')}
+            ${section('fa-solid fa-dice-d20', 'Check', '<div data-slot="check"></div>')}
+            ${behaviors}
+            ${section('fa-solid fa-plus', active.behaviors.length ? 'Then also' : 'Then', add)}
+            ${section('fa-solid fa-flag-checkered', 'Afterwards', '<div data-slot="after"></div>')}`
+            : '<p class="blacksmith-tile-interaction-empty">Nothing happens yet. Add a trigger to say when something should.</p>';
+
         const used = this.draft.used || this.draft.chains.some((chain) => chain.used);
         return {
             appId: this.id,
@@ -214,18 +231,11 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
             bodyContent: `
                 <form class="standard-form blacksmith-tile-interaction-form" autocomplete="off" onsubmit="return false">
                     ${section('fa-solid fa-image', 'The tile', '<div data-slot="tile"></div>')}
-                    <nav class="blacksmith-tabs blacksmith-tile-interaction-tabs">
+                    <nav class="blacksmith-tabs is-attached">
                         ${tabs}
-                        <button type="button" class="blacksmith-tab" data-action="tile-tab-add" data-tooltip="Add a trigger" aria-label="Add a trigger"><i class="fa-solid fa-plus"></i></button>
+                        <button type="button" class="blacksmith-tab" data-action="tile-tab-add"><i class="fa-solid fa-plus"></i><span>Add trigger</span></button>
                     </nav>
-                    ${section('fa-solid fa-bolt', 'When', '<div data-slot="when"></div>')}
-                    ${section('fa-solid fa-dice-d20', 'Check', '<div data-slot="check"></div>')}
-                    ${behaviors}
-                    ${section('fa-solid fa-plus', active.behaviors.length ? 'Then also' : 'Then', add)}
-                    ${section('fa-solid fa-flag-checkered', 'Afterwards', '<div data-slot="after"></div>')}
-                    <div class="blacksmith-tile-interaction-delete">
-                        <button type="button" class="blacksmith-window-btn-secondary" data-action="tile-tab-delete"><i class="fa-solid fa-trash"></i> Delete this trigger</button>
-                    </div>
+                    <div class="blacksmith-tab-panel">${panel}</div>
                 </form>`,
             actionBarLeft: `<button type="button" class="blacksmith-window-btn-secondary" data-action="tile-interaction-reset"><i class="fa-solid fa-rotate-left"></i> Reset</button>
                 <button type="button" class="blacksmith-window-btn-secondary" data-action="tile-interaction-disable"><i class="fa-solid ${this.draft.disabled ? 'fa-circle-check' : 'fa-ban'}"></i> ${this.draft.disabled ? 'Enable' : 'Disable'}</button>`,
@@ -247,20 +257,7 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
 
         fill(slot('tile'), read('tile', TILE_KEYS, this.draft), TILE_KEYS, 'main.');
 
-        // Only the fields this trigger and roll use are shown. The others keep their values.
-        const model = read('chain', CHAIN_KEYS, chain);
-        const distance = POINTER_TRIGGERS.includes(chain.trigger) ? ['reach'] : chain.trigger === 'moveNear' ? ['proximity'] : [];
-        fill(slot('when'), model, ['name', 'trigger', 'who', ...distance], 'chain.');
-        fill(slot('check'), model, ['roll', ...(chain.roll === 'dice' ? ['dice'] : []), ...(chain.roll !== 'none' ? ['dc'] : [])], 'chain.');
-        fill(slot('after'), model, ['after', ...(chain.roll !== 'none' && chain.after !== 'again' ? ['failUses'] : [])], 'chain.');
-
-        for (const behavior of chain.behaviors) {
-            const settings = TileInteractionsRegistry.settings(behavior.type, behavior.settings);
-            if (!settings) continue;
-            const target = root.querySelector(`[data-slot="behavior"][data-id="${behavior.id}"]`);
-            target?.append(whenField().toFormGroup({ localize: true }, { name: `when.${behavior.id}`, value: behavior.when }));
-            fill(target, settings, Object.keys(settings.schema.fields), `behaviors.${behavior.id}.`);
-        }
+        if (chain) this._fillChain(chain, slot, fill);
 
         // The form is new on every render, so this cannot pile up.
         root.querySelector('form')?.addEventListener('change', (event) => {
@@ -270,9 +267,26 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
                 this.render();
             } else if (name === 'chain.name') {
                 const label = root.querySelector(`[data-action="tile-tab"][data-value="${chain.id}"] span`);
-                if (label) label.textContent = event.target.value || TILE_TRIGGERS[chain.trigger];
+                if (label) label.textContent = tabLabel({ ...chain, name: event.target.value }, this.draft.chains.map((entry) => entry === chain ? { ...chain, name: event.target.value } : entry));
             }
         });
+    }
+
+    /** The controls of the open tab. Only those its trigger and roll use are shown; the rest keep their values. */
+    _fillChain(chain, slot, fill) {
+        const model = read('chain', CHAIN_KEYS, chain);
+        const distance = POINTER_TRIGGERS.includes(chain.trigger) ? ['reach'] : chain.trigger === 'moveNear' ? ['proximity'] : [];
+        fill(slot('when'), model, ['name', 'trigger', 'who', ...distance], 'chain.');
+        fill(slot('check'), model, ['roll', ...(chain.roll === 'dice' ? ['dice'] : []), ...(chain.roll !== 'none' ? ['dc'] : [])], 'chain.');
+        fill(slot('after'), model, ['after', ...(chain.roll !== 'none' && chain.after !== 'again' ? ['failUses'] : [])], 'chain.');
+
+        for (const behavior of chain.behaviors) {
+            const settings = TileInteractionsRegistry.settings(behavior.type, behavior.settings);
+            if (!settings) continue;
+            const target = this.element.querySelector(`[data-slot="behavior"][data-id="${behavior.id}"]`);
+            target?.append(whenField().toFormGroup({ localize: true }, { name: `when.${behavior.id}`, value: behavior.when }));
+            fill(target, settings, Object.keys(settings.schema.fields), `behaviors.${behavior.id}.`);
+        }
     }
 
     /** Take what is typed into the draft, so changing tab or behaviours does not lose it. */
@@ -283,6 +297,7 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
         const data = foundry.utils.expandObject(new Extended(form).object);
         const chain = this.chain;
         Object.assign(this.draft, read('tile', TILE_KEYS, { ...this.draft, ...data.main }).toObject());
+        if (!chain) return;
         Object.assign(chain, read('chain', CHAIN_KEYS, { ...chain, ...data.chain }).toObject());
         for (const behavior of chain.behaviors) {
             behavior.when = data.when?.[behavior.id] ?? behavior.when;
@@ -303,21 +318,46 @@ export class TileInteractionWindow extends BlacksmithWindowBaseV2 {
         return this._change(() => { this.activeId = id; });
     }
 
-    _addChain() {
+    /** A new tab is made only once its trigger is chosen. */
+    _chooseTrigger(event) {
+        UIContextMenu.show({
+            id: 'blacksmith-tile-interaction-trigger-menu',
+            x: event.clientX,
+            y: event.clientY,
+            zones: Object.entries(TILE_TRIGGERS).map(([trigger, name]) => ({
+                name, icon: TRIGGER_ICONS[trigger], callback: () => this._addChain(trigger)
+            }))
+        });
+    }
+
+    _addChain(trigger) {
         return this._change(() => {
-            const chain = newChain();
+            const chain = newChain(trigger);
             this.draft.chains.push(chain);
             this.activeId = chain.id;
         });
     }
 
-    /** Deleting the only one leaves an empty one: saved with nothing in it, the interaction is removed. */
-    _deleteChain() {
+    /** One with behaviours is asked about first: the × is small and they are the work. */
+    async _deleteChain() {
+        this._collect();
+        const chain = this.chain;
+        if (!chain) return;
+        if (chain.behaviors.length) {
+            const confirmed = await DialogAPI.confirm({
+                title: 'Delete trigger',
+                content: `<p>Delete <strong>${foundry.utils.escapeHTML(tabLabel(chain, this.draft.chains))}</strong> and its behaviors?</p>`,
+                confirmLabel: 'Delete',
+                confirmIcon: 'fa-solid fa-trash',
+                destructive: true
+            });
+            if (!confirmed) return;
+        }
         return this._change(() => {
-            const index = this.draft.chains.indexOf(this.chain);
+            const index = this.draft.chains.indexOf(chain);
+            if (index < 0) return;
             this.draft.chains.splice(index, 1);
-            if (!this.draft.chains.length) this.draft.chains.push(newChain());
-            this.activeId = this.draft.chains[Math.max(0, index - 1)].id;
+            this.activeId = this.draft.chains[Math.max(0, index - 1)]?.id ?? null;
         });
     }
 

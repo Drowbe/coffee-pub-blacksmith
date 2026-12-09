@@ -144,6 +144,11 @@ a long label ellipsises instead of widening the row.
 cursor: not-allowed` (`:70-73`). The usage comment at `styles/window-tabs.css:5-21` carries the current
 markup.
 
+**Attached** -- `.blacksmith-tabs.is-attached` followed directly by `.blacksmith-tab-panel` joins folder tabs to
+an accent-bordered panel. Use it when the tabs sit partway down a body, where plain tabs read as buttons and
+nothing shows what they control. A `.blacksmith-tab-close` span with its own `data-action`, inside a tab,
+removes that tab.
+
 ### Form controls
 
 Defined in `styles/window-form-controls.css`.
