@@ -2597,7 +2597,8 @@ class PinDOMElement {
                 return;
             }
             const id = crypto.randomUUID();
-            await PinManager.create({ ...foundry.utils.deepClone(entry.pin), id, x: at.x, y: at.y }, { sceneId: scene.id });
+            // The copy lands on the level being viewed, not the one it was copied from.
+            await PinManager.create({ ...foundry.utils.deepClone(entry.pin), id, x: at.x, y: at.y, level: undefined }, { sceneId: scene.id });
             await this._selectWhenDrawn(id);
         } catch (err) {
             postConsoleAndNotification(MODULE.NAME, 'BLACKSMITH | PINS Error pasting pin', err?.message || err, false, true);
@@ -2816,6 +2817,7 @@ class PinDOMElement {
  */
 export class PinRenderer {
     static _currentSceneId = null;
+    static _currentLevelId = null;
     /** Monotonic run id so overlapping {@link applyVisibilityFilters} calls discard stale work (v13+). */
     static _visibilityFilterSyncGen = 0;
     static _socketRegistered = false;
@@ -2941,10 +2943,13 @@ export class PinRenderer {
             return;
         }
 
-        if (this._currentSceneId !== sceneId) {
+        // Moving between levels of one scene redraws the canvas but is not a scene change: the pins on screen belong to the old level.
+        const levelId = canvas?.level?.id ?? null;
+        if (this._currentSceneId !== sceneId || this._currentLevelId !== levelId) {
             this.clear();
         }
         this._currentSceneId = sceneId;
+        this._currentLevelId = levelId;
 
         if (!PinDOMElement._isInitialized) {
             PinDOMElement.initialize();
@@ -2958,7 +2963,7 @@ export class PinRenderer {
             // Filter pins based on visibility permissions
             const { PinManager } = await import('./manager-pins.js');
             const userId = game.user?.id || '';
-            const visiblePins = pins.filter((pin) => this._canUserSeePin(pin, userId, PinManager) && !PinManager._isHiddenByFilter(pin));
+            const visiblePins = pins.filter((pin) => this._isOnViewedLevel(pin) && this._canUserSeePin(pin, userId, PinManager) && !PinManager._isHiddenByFilter(pin));
 
             for (const pinData of visiblePins) {
                 await this._addPin(pinData);
@@ -3000,7 +3005,7 @@ export class PinRenderer {
         const { PinManager } = await import('./manager-pins.js');
         const userId = game.user?.id || '';
         
-        if (this._canUserSeePin(pinData, userId, PinManager) && !PinManager._isHiddenByFilter(pinData)) {
+        if (this._isOnViewedLevel(pinData) && this._canUserSeePin(pinData, userId, PinManager) && !PinManager._isHiddenByFilter(pinData)) {
             // User can see the pin - create or update it
             PinDOMElement.createOrUpdatePin(pinData.id, pinData);
             await this._applyVisibilityForPin(pinData);
@@ -3089,6 +3094,22 @@ export class PinRenderer {
 
     static _getVisibilityState(pinData) {
         return _getPinVisibilityMode(pinData);
+    }
+
+    /**
+     * Is the pin on the level this client is looking at. A pin with no level is on every level, and so is one whose
+     * level the scene no longer has: a deleted floor must not take its pins out of the world.
+     * Kept apart from `_canUserSeePin`, which also answers who may be pinged or panned to, and that is not a level question.
+     * @param {PinData} pinData
+     * @returns {boolean}
+     */
+    static _isOnViewedLevel(pinData) {
+        const levelId = pinData?.level;
+        if (!levelId) return true;
+        const viewed = canvas?.level?.id;
+        if (!viewed) return true;
+        if (!canvas.scene?.levels?.has?.(levelId)) return true;
+        return viewed === levelId;
     }
 
     static _canUserSeePin(pinData, userId, PinManager) {
@@ -3303,6 +3324,7 @@ export class PinRenderer {
     static clear() {
         PinDOMElement.clear();
         this._currentSceneId = null;
+        this._currentLevelId = null;
         this._visibilityFilterSyncGen++;
     }
 

@@ -18,6 +18,7 @@ import { postConsoleAndNotification } from './api-core.js';
  * @property {number} [x] - Omit for unplaced pins
  * @property {number} [y] - Omit for unplaced pins
  * @property {string} [sceneId] - Returned by API for placed pins; storage remains implicit via containing scene flags
+ * @property {string} [level] - The id of the scene level (Foundry v14) the pin sits on. Absent means every level: a pin made on a scene with one level, any pin from before levels, and any pin whose level the scene no longer has. Placing a pin on a scene with more than one level stamps the level being viewed.
  * @property {{ w: number; h: number }} size
  * @property {{ fill?: string; stroke?: string; strokeWidth?: number; alpha?: number; iconColor?: string }} style
  * @property {string} [text] - Text content to display
@@ -440,6 +441,8 @@ export function applyDefaults(partial) {
     if (partial.id != null) base.id = String(partial.id).trim();
     if (typeof partial.x === 'number' && Number.isFinite(partial.x)) base.x = partial.x;
     if (typeof partial.y === 'number' && Number.isFinite(partial.y)) base.y = partial.y;
+    // Stored only when stated: a pin with no level is on every level, so the key is not a default to fill in.
+    if (typeof partial.level === 'string' && partial.level.trim()) base.level = partial.level.trim();
     if (partial.size != null && typeof partial.size === 'object') {
         if (typeof partial.size.w === 'number') base.size.w = partial.size.w;
         if (typeof partial.size.h === 'number') base.size.h = partial.size.h;

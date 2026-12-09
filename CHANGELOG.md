@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A pin now belongs to the level it was placed on** (`scripts/manager-pins.js`, `scripts/manager-pins-schema.js`, `scripts/manager-pins-renderer.js`). On a scene with more than one level, every pin showed on every level. A pin dropped, placed, created or pasted while viewing a level now carries that level (`level` on the pin) and shows only there; switching levels swaps the pins on screen. A pin with no level, which is every pin made before this and every pin on a one-level scene, still shows on all of them, and so does a pin whose level was deleted. Pings and Bring Players Here are not limited by level. Verify: on a scene with two levels, drag a pin onto level one, then view level two (it is gone), then back (it returns); drop another on level two; copy a pin on level one, view level two and paste (it lands on level two); reload and confirm both stay put.
+
 ## [14.10.0]
 
 ### Added

@@ -757,6 +757,19 @@ export class PinManager {
      * @param {string} [sceneId]
      * @returns {Scene}
      */
+    /**
+     * The level a pin placed on this scene now belongs to: the one this client is viewing, and only when the scene has
+     * more than one. A scene with one level, any scene before v14, and a scene this client is not viewing give nothing,
+     * which leaves the pin on every level as it always was.
+     * @param {Scene|null|undefined} scene
+     * @returns {string|undefined}
+     */
+    static _viewedLevelFor(scene) {
+        if (!scene || scene.id !== canvas?.scene?.id) return undefined;
+        if (!(scene.levels?.size > 1)) return undefined;
+        return canvas.level?.id || undefined;
+    }
+
     static _getScene(sceneId) {
         if (sceneId != null && sceneId !== '') {
             const scene = game.scenes?.get(sceneId) ?? null;
@@ -2204,6 +2217,8 @@ export class PinManager {
         }
 
         const scene = this._getScene(options.sceneId);
+        const level = pin.level ?? this._viewedLevelFor(scene);
+        if (level) pin.level = level;
         const context = { moduleId: pin.moduleId, userId: game.user?.id || '', sceneId: scene.id, metadata: pin.config || {} };
         pin.ownership = this._resolveOwnership(context, pin.ownership);
         const pins = this._getScenePins(scene);
@@ -2522,6 +2537,11 @@ export class PinManager {
         if (!this._canEdit(loc.pin, userId)) {
             throw new Error('Permission denied: you cannot place this pin.');
         }
+        // The level is the placing client's: a request relayed to the GM would otherwise be stamped with the GM's view.
+        if (!placement.level) {
+            const level = this._viewedLevelFor(game.scenes?.get(placement.sceneId));
+            if (level) placement = { ...placement, level };
+        }
         // Placing removes from unplaced (world setting) and adds to scene (scene flag); only GMs can write either. Non-GM users use requestGM so the GM client performs both writes.
         if (!game.user?.isGM) {
             const result = await this.requestGM('place', { pinId, placement });
@@ -2542,6 +2562,7 @@ export class PinManager {
         const pin = foundry.utils.deepClone(loc.pin);
         pin.x = placement.x;
         pin.y = placement.y;
+        if (placement.level) pin.level = placement.level;
         const validated = validatePinData(pin);
         if (!validated.ok) throw new Error(validated.error);
         const placed = validated.pin;
